@@ -5,8 +5,12 @@ export async function fetchHealth({ signal } = {}) {
   return res.data;
 }
 
-export function getGoogleLoginUrl() {
-  return buildApiUrl('/api/auth/google/login', getApiBaseUrl());
+export function getGoogleLoginUrl(cid = '') {
+  const base = buildApiUrl('/api/auth/google/login', getApiBaseUrl());
+  if (!cid) {
+    return base;
+  }
+  return `${base}?cid=${encodeURIComponent(cid)}`;
 }
 
 export async function logoutSession() {
@@ -19,9 +23,11 @@ export async function logoutSession() {
   }
 }
 
-export async function fetchCurrentUser() {
+export async function fetchCurrentUser({ signal } = {}) {
   const res = await apiRequest('/api/auth/me', {
     method: 'GET',
+    timeoutMs: 30_000,
+    signal,
   });
   return res.data;
 }

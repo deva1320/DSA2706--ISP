@@ -11,6 +11,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { fetchHealth, getGoogleLoginUrl } from '../services/authService';
+import {
+  markLoginPageRendered,
+  startLoginPerfTrace,
+} from '../utils/loginPerf';
 import { savePendingReturnPath } from '../utils/returnPath';
 
 const CALLBACK_ERROR_MESSAGES = {
@@ -63,8 +67,9 @@ function GoogleMark() {
   );
 }
 
-export function Login({ onRedirect = (url) => window.location.assign(url) }) {
+export function Login({ onRedirect }) {
   const {
+    slowWakeNotice,
     error: authError,
     connectionIssue,
     refreshSession,
@@ -90,6 +95,7 @@ export function Login({ onRedirect = (url) => window.location.assign(url) }) {
     Boolean(connectionIssue);
 
   useEffect(() => {
+    markLoginPageRendered();
     isRedirectingRef.current = false;
     setRedirecting(false);
     resetRedirectIndicator?.();
@@ -115,7 +121,12 @@ export function Login({ onRedirect = (url) => window.location.assign(url) }) {
     if (location.state?.from) {
       savePendingReturnPath(location.state.from);
     }
-    onRedirect(getGoogleLoginUrl());
+    const cid = startLoginPerfTrace();
+    if (typeof onRedirect === 'function') {
+      onRedirect(getGoogleLoginUrl());
+    } else {
+      window.location.assign(getGoogleLoginUrl(cid));
+    }
   }
 
   async function handleCheckDatabaseConnection() {
@@ -247,6 +258,15 @@ export function Login({ onRedirect = (url) => window.location.assign(url) }) {
               <Lock className="w-3.5 h-3.5 text-[#7B3FC6] shrink-0" />
               <span>Backend-enforced role routing on Neon PostgreSQL</span>
             </div>
+            {slowWakeNotice && (
+              <div
+                role="status"
+                className="flex items-center gap-2 text-xs text-[#5F259F] pt-1"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>Waking up SecurePay server (cold start may take 20–30s)...</span>
+              </div>
+            )}
           </div>
         </div>
 

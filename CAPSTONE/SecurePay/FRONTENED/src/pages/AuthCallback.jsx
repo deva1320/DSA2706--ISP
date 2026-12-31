@@ -3,13 +3,17 @@ import { Navigate } from 'react-router-dom';
 import { getDashboardPathForRole } from '../context/AuthContext';
 import { useAuth } from '../hooks/useAuth';
 import { LoadingScreen } from '../components/LoadingScreen';
+import { prefetchRouteChunk } from '../routes/routePrefetch';
+import { prefetchDashboardForRoute } from '../services/dashboardService';
+import { markCallbackStarted } from '../utils/loginPerf';
 import { consumePendingReturnPath } from '../utils/returnPath';
 
 export function AuthCallback() {
-  const { user, verifyCallbackSession } = useAuth();
+  const { user, slowWakeNotice, verifyCallbackSession } = useAuth();
   const [result, setResult] = useState({ checked: false, errorCode: null });
 
   useEffect(() => {
+    markCallbackStarted();
     let active = true;
     async function completeAuth() {
       const outcome = await verifyCallbackSession();
@@ -28,8 +32,22 @@ export function AuthCallback() {
     return consumePendingReturnPath(user.role) || getDashboardPathForRole(user.role);
   }, [user]);
 
+  useEffect(() => {
+    if (!destination) return;
+    prefetchRouteChunk(destination);
+    prefetchDashboardForRoute(destination);
+  }, [destination]);
+
   if (!result.checked) {
-    return <LoadingScreen message="Completing Google Sign-In..." />;
+    return (
+      <LoadingScreen
+        message={
+          slowWakeNotice
+            ? 'Waking up SecurePay server and verifying your Google session...'
+            : 'Completing Google Sign-In...'
+        }
+      />
+    );
   }
 
   if (user && destination) {

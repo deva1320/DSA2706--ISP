@@ -234,6 +234,7 @@ def resolve_google_user(
 
     if commit:
         db.session.commit()
-    else:
+    elif user.id is None:
+        # Flush only when an ID is not yet assigned; existing users batch with session/history commit.
         db.session.flush()
     return user

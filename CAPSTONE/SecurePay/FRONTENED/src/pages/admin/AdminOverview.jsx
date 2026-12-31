@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { fetchAdminOverview } from '../../services/dashboardService';
+import { markDashboardRendered } from '../../utils/loginPerf';
 import { StatCard } from '../../components/ui/StatCard';
 import { FeedbackBanner } from '../../components/ui/FeedbackBanner';
 import { StatGridSkeleton } from '../../components/ui/Skeleton';
@@ -27,15 +28,24 @@ export function AdminOverview() {
   const load = useCallback(async ({ forceRefresh = false, signal } = {}) => {
     setLoading(true);
     setError('');
+    const t0 =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
     try {
       const data = await fetchAdminOverview({ forceRefresh, signal });
       if (!data || !data.stats) {
         throw new Error('Admin overview statistics payload was incomplete.');
       }
+      const dashboardApiMs =
+        (typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? performance.now()
+          : Date.now()) - t0;
       setStats(data.stats);
       setRecentTransactions(
         Array.isArray(data.recent_transactions) ? data.recent_transactions : []
       );
+      markDashboardRendered('admin', { dashboardApiMs });
     } catch (err) {
       if (err?.code !== 'REQUEST_ABORTED') {
         setError(err?.message || 'Unable to load system overview.');

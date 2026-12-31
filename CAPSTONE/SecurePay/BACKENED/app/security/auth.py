@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+import time
 from datetime import timedelta
 from functools import wraps
 
@@ -131,9 +132,11 @@ def revoke_all_user_sessions(user_id: int) -> int:
 
 def get_current_user_and_session() -> tuple[User | None, UserSession | None]:
     """Validate both the persisted server session and the user's active DB status."""
+    t0 = time.perf_counter()
     user_id = session.get("user_id")
     raw_token = session.get("session_token")
     if not user_id or not raw_token:
+        g.auth_session_lookup_ms = 0.0
         return None, None
 
     token_hash = hash_session_token(str(raw_token))
@@ -188,6 +191,7 @@ def get_current_user_and_session() -> tuple[User | None, UserSession | None]:
             reset_db_session_and_pool(dispose_pool=diag.is_transient)
             log_db_diagnostic("session_last_seen_update", diag)
 
+    g.auth_session_lookup_ms = (time.perf_counter() - t0) * 1000.0
     return user, user_session
 
 

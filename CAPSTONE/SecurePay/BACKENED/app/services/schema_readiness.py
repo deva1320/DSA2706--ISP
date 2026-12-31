@@ -57,8 +57,8 @@ STAGE3_TRANSACTION_LOAD_COLUMNS = (
 
 _CACHE_LOCK = threading.Lock()
 _SCHEMA_CACHE: dict[str, tuple[float, "SchemaReadiness"]] = {}
-_READY_TTL_SECONDS = 30.0
-_PENDING_TTL_SECONDS = 5.0
+_READY_TTL_SECONDS = 300.0
+_PENDING_TTL_SECONDS = 15.0
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { fetchCustomerDashboard } from '../../services/dashboardService';
+import { markDashboardRendered } from '../../utils/loginPerf';
 import { StatCard } from '../../components/ui/StatCard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { FeedbackBanner } from '../../components/ui/FeedbackBanner';
@@ -26,9 +27,18 @@ export function CustomerOverview() {
   const load = useCallback(async ({ forceRefresh = false, signal } = {}) => {
     setLoading(true);
     setError('');
+    const t0 =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
     try {
       const data = await fetchCustomerDashboard({ forceRefresh, signal });
+      const dashboardApiMs =
+        (typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? performance.now()
+          : Date.now()) - t0;
       setDashboard(data);
+      markDashboardRendered('customer', { dashboardApiMs });
     } catch (err) {
       if (err?.code !== 'REQUEST_ABORTED') {
         setError(err?.message || 'Unable to load customer dashboard.');

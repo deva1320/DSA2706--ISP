@@ -1,6 +1,9 @@
 import logging
+import os
+import threading
 
 from flask import Flask
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -23,7 +26,10 @@ from app.services.db_resilience import (
     reset_db_session_and_pool,
 )
 from app.services.google_oidc import warm_jwks_async
-from app.services.schema_readiness import Stage4SchemaUnavailableError
+from app.services.schema_readiness import (
+    Stage4SchemaUnavailableError,
+    get_stage4_schema_readiness,
+)
 from app.utils.responses import error_response
 from config import get_config
 
@@ -57,6 +63,7 @@ def create_app(config_name: str | None = None) -> Flask:
 
     if not app.testing:
         warm_jwks_async()
+        warm_db_pool_async(app)
 
     app.register_blueprint(health_bp)
     app.register_blueprint(auth_bp)
@@ -94,6 +101,33 @@ def create_app(config_name: str | None = None) -> Flask:
         )
 
     return app
+
+
+def warm_db_pool_async(app: Flask) -> None:
+    """Warm Neon PostgreSQL connection pool and schema readiness cache on cold start."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+
+    def _worker() -> None:
+        with app.app_context():
+            try:
+                db.session.execute(text("SELECT 1"))
+                get_stage4_schema_readiness()
+            except Exception:
+                try:
+                    db.session.rollback()
+                except Exception:
+                    pass
+            finally:
+                remove_fn = getattr(db.session, "remove", None)
+                if callable(remove_fn):
+                    try:
+                        remove_fn()
+                    except Exception:
+                        pass
+
+    thread = threading.Thread(target=_worker, name="db-pool-prewarm", daemon=True)
+    thread.start()
 
 
 def _configure_logging(app: Flask) -> None:

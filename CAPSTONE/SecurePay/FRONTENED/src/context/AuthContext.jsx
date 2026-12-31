@@ -7,6 +7,7 @@ import {
   subscribeConnectionStatus,
 } from '../services/api';
 import { AuthStatusToast } from '../components/ui/AuthStatusToast';
+import { markAuthMeCompleted } from '../utils/loginPerf';
 import { clearPendingReturnPath } from '../utils/returnPath';
 
 export const AuthContext = createContext(null);
@@ -41,6 +42,7 @@ function mapVerificationFailureCode(err) {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [slowWakeNotice, setSlowWakeNotice] = useState(false);
   const [error, setError] = useState(null);
   const [connectionIssue, setConnectionIssue] = useState(null);
   const [connectionState, setConnectionState] = useState('connected');
@@ -110,10 +112,27 @@ export function AuthProvider({ children }) {
 
     const promise = (async () => {
       setLoading(true);
+      setSlowWakeNotice(false);
       setError(null);
       lastAuthErrorRef.current = null;
+      const t0 =
+        typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? performance.now()
+          : Date.now();
+      const slowTimer =
+        typeof window !== 'undefined'
+          ? window.setTimeout(() => setSlowWakeNotice(true), 3000)
+          : null;
       try {
         const data = await fetchCurrentUser();
+        const elapsedMs =
+          (typeof performance !== 'undefined' && typeof performance.now === 'function'
+            ? performance.now()
+            : Date.now()) - t0;
+        markAuthMeCompleted({
+          frontendMs: elapsedMs,
+          backendTiming: data?.timing || null,
+        });
         const nextUser = data?.user || null;
         const nextIdentity = nextUser ? `${nextUser.id}:${nextUser.role}` : null;
         if (lastUserIdentityRef.current && lastUserIdentityRef.current !== nextIdentity) {
@@ -161,6 +180,10 @@ export function AuthProvider({ children }) {
         }
         return null;
       } finally {
+        if (slowTimer) {
+          window.clearTimeout(slowTimer);
+        }
+        setSlowWakeNotice(false);
         setLoading(false);
         inFlightRefreshRef.current = null;
       }
@@ -222,6 +245,7 @@ export function AuthProvider({ children }) {
     () => ({
       user,
       loading,
+      slowWakeNotice,
       error,
       connectionIssue,
       connectionState,
@@ -237,6 +261,7 @@ export function AuthProvider({ children }) {
     [
       user,
       loading,
+      slowWakeNotice,
       error,
       connectionIssue,
       connectionState,

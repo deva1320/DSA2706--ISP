@@ -1,7 +1,10 @@
 import hmac
+import re
+import secrets
+import time
 from urllib.parse import urlencode
 
-from flask import Blueprint, current_app, g, redirect, request, session
+from flask import Blueprint, current_app, g, make_response, redirect, request, session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.extensions import db
@@ -30,12 +33,23 @@ from app.services.google_oidc import (
     build_google_authorization_url,
     exchange_code_for_tokens,
     generate_oidc_request_params,
+    get_last_oidc_metrics,
     verify_google_id_token,
 )
 from app.utils.responses import error_response, success_response
 from config import validate_google_oauth_config
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
+
+_CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,48}$")
+
+
+def _normalize_correlation_id(candidate: str | None) -> str:
+    if isinstance(candidate, str):
+        cleaned = candidate.strip()
+        if _CORRELATION_ID_RE.match(cleaned):
+            return cleaned
+    return f"sp_{secrets.token_hex(6)}"
 
 FRONTEND_ERROR_CODE_MAP = {
     "ACCOUNT_NOT_PROVISIONED": "account_not_provisioned",
@@ -93,6 +107,8 @@ def get_csrf_token():
 @auth_bp.get("/google/login")
 def google_login():
     """Initiate Google OpenID Connect Authorization Code + PKCE flow."""
+    t_start = time.perf_counter()
+    cid = _normalize_correlation_id(request.args.get("cid"))
     client_ip = request.remote_addr or "unknown"
     if not oauth_rate_limiter.allow(f"login:{client_ip}"):
         return error_response(
@@ -117,6 +133,7 @@ def google_login():
     session["oauth_state"] = params["state"]
     session["oauth_nonce"] = params["nonce"]
     session["oauth_code_verifier"] = params["code_verifier"]
+    session["oauth_cid"] = cid
 
     auth_url = build_google_authorization_url(
         client_id=current_app.config["GOOGLE_CLIENT_ID"],
@@ -125,12 +142,23 @@ def google_login():
         nonce=params["nonce"],
         code_challenge=params["code_challenge"],
     )
-    return redirect(auth_url, code=302)
+    init_ms = (time.perf_counter() - t_start) * 1000.0
+    current_app.logger.info(
+        "OAuth timing cid=%s stage=login_init init_ms=%.2f",
+        cid,
+        init_ms,
+    )
+    response = make_response(redirect(auth_url, code=302))
+    response.headers["X-Auth-Correlation-Id"] = cid
+    response.headers["Server-Timing"] = f"oauth_init;dur={init_ms:.2f}"
+    return response
 
 
 @auth_bp.get("/google/callback")
 def google_callback():
     """Validate Google OIDC callback, enforce provisioning, and create app session."""
+    t_cb_start = time.perf_counter()
+    cid = _normalize_correlation_id(session.pop("oauth_cid", None))
     client_ip = request.remote_addr or "unknown"
     user_agent = request.headers.get("User-Agent")
 
@@ -214,6 +242,7 @@ def google_callback():
 
     stage_ref = {"stage": "token_exchange"}
     try:
+        t_tok = time.perf_counter()
         raw_id_token = exchange_code_for_tokens(
             code=code,
             client_id=current_app.config["GOOGLE_CLIENT_ID"],
@@ -221,28 +250,39 @@ def google_callback():
             redirect_uri=current_app.config["GOOGLE_REDIRECT_URI"],
             code_verifier=code_verifier,
         )
+        token_ms = (time.perf_counter() - t_tok) * 1000.0
+
         stage_ref["stage"] = "id_token_verification"
+        t_ver = time.perf_counter()
         claims = verify_google_id_token(
             id_token=raw_id_token,
             client_id=current_app.config["GOOGLE_CLIENT_ID"],
             expected_nonce=expected_nonce,
             allowed_issuers=current_app.config["GOOGLE_ISSUERS"],
         )
+        verify_ms = (time.perf_counter() - t_ver) * 1000.0
+        oidc_metrics = get_last_oidc_metrics()
 
         # Clear any stale pooled connection via an idempotent preflight SELECT 1
         # before starting the OAuth user/session write transaction. Never blindly
         # retry an uncertain commit.
         stage_ref["stage"] = "db_preflight"
+        t_pre = time.perf_counter()
         ensure_db_connection_ready(operation="oauth_preflight")
+        preflight_ms = (time.perf_counter() - t_pre) * 1000.0
 
         stage_ref["stage"] = "user_resolution"
+        t_user = time.perf_counter()
         user = resolve_google_user(
             claims,
             provisioned_allowlist=current_app.config.get("GOOGLE_PROVISIONED_ACCOUNTS"),
             ip_address=client_ip,
             commit=False,
         )
+        user_ms = (time.perf_counter() - t_user) * 1000.0
+
         stage_ref["stage"] = "session_creation"
+        t_sess = time.perf_counter()
         raw_session_token = create_server_session(
             user,
             ip_address=client_ip,
@@ -257,9 +297,30 @@ def google_callback():
             user_agent=user_agent,
             commit=False,
         )
+        session_ms = (time.perf_counter() - t_sess) * 1000.0
+
         stage_ref["stage"] = "db_commit"
+        t_commit = time.perf_counter()
         db.session.commit()
+        commit_ms = (time.perf_counter() - t_commit) * 1000.0
+
         apply_server_session_cookie(user.id, raw_session_token)
+        cb_total_ms = (time.perf_counter() - t_cb_start) * 1000.0
+        session["post_auth_cid"] = cid
+        session["post_auth_cb_ms"] = round(cb_total_ms, 2)
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=callback outcome=success total_ms=%.2f token_ms=%.2f verify_ms=%.2f jwks_ms=%.2f jwks_hit=%s preflight_ms=%.2f user_ms=%.2f session_ms=%.2f commit_ms=%.2f",
+            cid,
+            cb_total_ms,
+            token_ms,
+            verify_ms,
+            oidc_metrics["jwks_ms"],
+            oidc_metrics["jwks_cache_hit"],
+            preflight_ms,
+            user_ms,
+            session_ms,
+            commit_ms,
+        )
     except GoogleOIDCError as exc:
         reset_db_session_and_pool()
         session.clear()
@@ -322,23 +383,66 @@ def logout():
 @login_required
 def current_user():
     """Return safe current-user fields loaded freshly from PostgreSQL."""
+    t_me_start = time.perf_counter()
     user = g.current_user
     csrf_token = get_or_create_csrf_token()
+    raw_cid = request.headers.get("X-Auth-Correlation-Id") or session.pop("post_auth_cid", None)
+    cid = _normalize_correlation_id(raw_cid) if raw_cid else None
+    callback_ms = session.pop("post_auth_cb_ms", None)
 
     user_data = user.to_dict()
     if user.role == "merchant" and user.merchant_profile is not None:
         user_data["merchant"] = user.merchant_profile.to_dict()
-    unread_count = count_unread_notifications(user.id, user.role)
-    user_data["unread_notifications_count"] = unread_count
-    schema_readiness = get_stage4_schema_readiness()
 
-    return success_response(
+    t_notif = time.perf_counter()
+    unread_count = count_unread_notifications(user.id, user.role)
+    notif_ms = (time.perf_counter() - t_notif) * 1000.0
+    user_data["unread_notifications_count"] = unread_count
+
+    t_schema = time.perf_counter()
+    schema_readiness = get_stage4_schema_readiness()
+    schema_ms = (time.perf_counter() - t_schema) * 1000.0
+
+    session_lookup_ms = float(getattr(g, "auth_session_lookup_ms", 0.0))
+    total_ms = session_lookup_ms + (time.perf_counter() - t_me_start) * 1000.0
+
+    if cid:
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=auth_me total_ms=%.2f session_lookup_ms=%.2f notif_ms=%.2f schema_ms=%.2f",
+            cid,
+            total_ms,
+            session_lookup_ms,
+            notif_ms,
+            schema_ms,
+        )
+
+    timing_payload = {
+        "total_ms": round(total_ms, 2),
+        "session_lookup_ms": round(session_lookup_ms, 2),
+        "notif_ms": round(notif_ms, 2),
+        "schema_ms": round(schema_ms, 2),
+    }
+    if cid:
+        timing_payload["cid"] = cid
+    if isinstance(callback_ms, (int, float)):
+        timing_payload["callback_ms"] = float(callback_ms)
+
+    resp, status = success_response(
         data={
             "user": user_data,
             "csrf_token": csrf_token,
             "unread_notifications_count": unread_count,
             "stage4_ready": schema_readiness.stage4_ready,
             "schema_readiness": schema_readiness.to_dict(),
+            "timing": timing_payload,
         },
         status=200,
     )
+    response = make_response(resp, status)
+    response.headers["Server-Timing"] = (
+        f"auth_me;dur={total_ms:.2f}, session_lookup;dur={session_lookup_ms:.2f}, "
+        f"notif;dur={notif_ms:.2f}, schema;dur={schema_ms:.2f}"
+    )
+    if cid:
+        response.headers["X-Auth-Correlation-Id"] = cid
+    return response

@@ -327,6 +327,35 @@ async function executeWithBoundedReadRetry(path, options, method) {
   throw new ApiError('Request failed.', { status: 500, code: 'REQUEST_FAILED' });
 }
 
+function joinInFlightWithSignal(sharedPromise, signal) {
+  if (!signal) {
+    return sharedPromise;
+  }
+  if (signal.aborted) {
+    return Promise.reject(
+      new ApiError('Request cancelled.', { status: 0, code: 'REQUEST_ABORTED' })
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(
+        new ApiError('Request cancelled.', { status: 0, code: 'REQUEST_ABORTED' })
+      );
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    sharedPromise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function apiRequest(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const cacheTtlMs = method === 'GET' && !options.forceRefresh ? options.cacheTtlMs || 0 : 0;
@@ -341,8 +370,8 @@ export async function apiRequest(path, options = {}) {
     }
   }
 
-  if (method === 'GET' && !options.signal && inFlightGets.has(path)) {
-    return inFlightGets.get(path);
+  if (method === 'GET' && !options.forceRefresh && inFlightGets.has(path)) {
+    return joinInFlightWithSignal(inFlightGets.get(path), options.signal);
   }
 
   const promise = executeWithBoundedReadRetry(path, options, method).then((payload) => {

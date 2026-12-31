@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlencode
 
 import requests
+from requests.adapters import HTTPAdapter
 from authlib.jose import JoseError, JsonWebKey, JsonWebToken
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from authlib.oidc.core import CodeIDToken
@@ -27,6 +28,17 @@ _JWT = JsonWebToken(["RS256"])
 
 # Persistent HTTP session reuses TLS connections to Google's token and JWKS endpoints.
 http_session = requests.Session()
+_http_adapter = HTTPAdapter(pool_connections=4, pool_maxsize=16)
+http_session.mount("https://", _http_adapter)
+_OIDC_METRICS_LOCAL = threading.local()
+
+
+def get_last_oidc_metrics() -> dict:
+    """Return non-sensitive per-thread timing & JWKS cache-hit metrics for the last OIDC call."""
+    return {
+        "jwks_ms": float(getattr(_OIDC_METRICS_LOCAL, "jwks_ms", 0.0)),
+        "jwks_cache_hit": bool(getattr(_OIDC_METRICS_LOCAL, "jwks_cache_hit", False)),
+    }
 
 
 class GoogleOIDCError(Exception):
@@ -105,13 +117,18 @@ def build_google_authorization_url(
 
 
 def _fetch_google_jwks(force_refresh: bool = False):
+    t0 = time.perf_counter()
     now = time.monotonic()
     if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
+        _OIDC_METRICS_LOCAL.jwks_cache_hit = True
+        _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
         return _JWKS_CACHE["keys"]
 
     with _JWKS_LOCK:
         now = time.monotonic()
         if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
+            _OIDC_METRICS_LOCAL.jwks_cache_hit = True
+            _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
             return _JWKS_CACHE["keys"]
         start_gen = _JWKS_CACHE["generation"]
 
@@ -120,6 +137,8 @@ def _fetch_google_jwks(force_refresh: bool = False):
             resp.raise_for_status()
             jwks_data = resp.json()
         except (requests.RequestException, ValueError) as exc:
+            _OIDC_METRICS_LOCAL.jwks_cache_hit = False
+            _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
             raise GoogleOIDCError(
                 code="OIDC_JWKS_UNAVAILABLE",
                 message="Unable to verify Google signing keys.",
@@ -131,6 +150,8 @@ def _fetch_google_jwks(force_refresh: bool = False):
         if _JWKS_CACHE["generation"] == start_gen:
             _JWKS_CACHE["keys"] = key_set
             _JWKS_CACHE["expires_at"] = now + ttl
+        _OIDC_METRICS_LOCAL.jwks_cache_hit = False
+        _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
         return key_set
 
 

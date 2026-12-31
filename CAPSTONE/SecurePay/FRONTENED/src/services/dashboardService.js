@@ -367,3 +367,14 @@ export async function markAllNotificationsRead() {
   invalidateApiCache(['/api/notifications']);
   return res.data;
 }
+
+export function prefetchDashboardForRoute(routePath) {
+  const normalized = String(routePath || '').replace(/\/+$/, '') || '/';
+  if (normalized === '/customer') {
+    fetchCustomerDashboard().catch(() => {});
+  } else if (normalized === '/merchant') {
+    fetchMerchantDashboard().catch(() => {});
+  } else if (normalized === '/admin') {
+    fetchAdminOverview().catch(() => {});
+  }
+}

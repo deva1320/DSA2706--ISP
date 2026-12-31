@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { fetchMerchantDashboard } from '../../services/dashboardService';
+import { markDashboardRendered } from '../../utils/loginPerf';
 import { StatCard } from '../../components/ui/StatCard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { FeedbackBanner } from '../../components/ui/FeedbackBanner';
@@ -37,9 +38,18 @@ export function MerchantOverview() {
   const load = useCallback(async ({ forceRefresh = false, signal } = {}) => {
     setLoading(true);
     setError('');
+    const t0 =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
     try {
       const data = await fetchMerchantDashboard({ forceRefresh, signal });
+      const dashboardApiMs =
+        (typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? performance.now()
+          : Date.now()) - t0;
       setDashboard(data);
+      markDashboardRendered('merchant', { dashboardApiMs });
     } catch (err) {
       if (err?.code !== 'REQUEST_ABORTED') {
         setError(err?.message || 'Unable to load merchant workspace.');
