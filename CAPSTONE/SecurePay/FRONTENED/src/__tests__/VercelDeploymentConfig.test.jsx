@@ -59,7 +59,7 @@ describe('Task 2 Vercel Deployment, Same-Origin API & SPA Routing', () => {
     vi.unstubAllEnvs();
   });
 
-  it('defines valid Vercel rewrites with /api proxy precedence over SPA fallback and documented placeholder', () => {
+  it('defines valid Vercel rewrites with /api proxy precedence over SPA fallback for the Render backend', () => {
     const vercelPath = path.resolve(process.cwd(), 'vercel.json');
     const raw = fs.readFileSync(vercelPath, 'utf-8');
     const parsed = JSON.parse(raw);
@@ -78,8 +78,9 @@ describe('Task 2 Vercel Deployment, Same-Origin API & SPA Routing', () => {
     expect(apiIndex).toBe(0);
     expect(spaIndex).toBeGreaterThan(apiIndex);
     expect(parsed.rewrites[apiIndex].source).toBe('/api/:path*');
-    expect(parsed.rewrites[apiIndex].destination).toContain('REPLACE_WITH_RENDER_BACKEND_HOSTNAME');
-    expect(parsed.rewrites[apiIndex].destination).toContain('/api/:path*');
+    expect(parsed.rewrites[apiIndex].destination).toBe(
+      'https://securepay-b7z4.onrender.com/api/:path*'
+    );
     expect(parsed.rewrites[apiIndex].destination).not.toMatch(/localhost|127\.0\.0\.1/i);
     expect(parsed.rewrites[spaIndex].source).toBe('/(.*)');
     expect(parsed.rewrites[spaIndex].destination).toBe('/index.html');
