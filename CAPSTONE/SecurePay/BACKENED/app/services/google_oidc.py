@@ -1,0 +1,318 @@
+import hmac
+import os
+import re
+import secrets
+import threading
+import time
+from urllib.parse import urlencode
+
+import requests
+from authlib.jose import JoseError, JsonWebKey, JsonWebToken
+from authlib.oauth2.rfc7636 import create_s256_code_challenge
+from authlib.oidc.core import CodeIDToken
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+
+_DEFAULT_JWKS_TTL_SECONDS = 3600
+_MIN_JWKS_TTL_SECONDS = 300
+_MAX_JWKS_TTL_SECONDS = 86400
+_HTTP_TIMEOUT = (3.05, 7.0)
+_MAX_AGE_RE = re.compile(r"max-age=(\d+)", re.IGNORECASE)
+
+_JWKS_CACHE: dict = {"keys": None, "expires_at": 0.0, "generation": 0}
+_JWKS_LOCK = threading.Lock()
+_JWT = JsonWebToken(["RS256"])
+
+# Persistent HTTP session reuses TLS connections to Google's token and JWKS endpoints.
+http_session = requests.Session()
+
+
+class GoogleOIDCError(Exception):
+    """Raised when Google OIDC exchange or token validation fails."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status: int = 401,
+        detail_code: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+        self.detail_code = detail_code
+
+
+def clear_jwks_cache() -> None:
+    """Clear cached Google JWKS keys (useful in tests or key rotation)."""
+    with _JWKS_LOCK:
+        _JWKS_CACHE["keys"] = None
+        _JWKS_CACHE["expires_at"] = 0.0
+        _JWKS_CACHE["generation"] += 1
+
+
+def _parse_cache_ttl(headers) -> int:
+    """Extract Cache-Control max-age bounded within safe limits."""
+    if not headers or not hasattr(headers, "get"):
+        return _DEFAULT_JWKS_TTL_SECONDS
+    cache_control = headers.get("Cache-Control", "") or ""
+    if "no-store" in cache_control.lower():
+        return _MIN_JWKS_TTL_SECONDS
+    match = _MAX_AGE_RE.search(cache_control)
+    if not match:
+        return _DEFAULT_JWKS_TTL_SECONDS
+    ttl = int(match.group(1))
+    return max(_MIN_JWKS_TTL_SECONDS, min(ttl, _MAX_JWKS_TTL_SECONDS))
+
+
+def generate_oidc_request_params() -> dict[str, str]:
+    """Generate cryptographically random state, nonce, and PKCE S256 verifier."""
+    code_verifier = secrets.token_urlsafe(64)
+    return {
+        "state": secrets.token_urlsafe(32),
+        "nonce": secrets.token_urlsafe(32),
+        "code_verifier": code_verifier,
+        "code_challenge": create_s256_code_challenge(code_verifier),
+    }
+
+
+def build_google_authorization_url(
+    *,
+    client_id: str,
+    redirect_uri: str,
+    state: str,
+    nonce: str,
+    code_challenge: str,
+) -> str:
+    """Construct the Google OpenID Connect authorization redirect URL."""
+    query = urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+            "prompt": "select_account",
+        }
+    )
+    return f"{GOOGLE_AUTH_URL}?{query}"
+
+
+def _fetch_google_jwks(force_refresh: bool = False):
+    now = time.monotonic()
+    if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
+        return _JWKS_CACHE["keys"]
+
+    with _JWKS_LOCK:
+        now = time.monotonic()
+        if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
+            return _JWKS_CACHE["keys"]
+        start_gen = _JWKS_CACHE["generation"]
+
+        try:
+            resp = http_session.get(GOOGLE_JWKS_URL, timeout=_HTTP_TIMEOUT)
+            resp.raise_for_status()
+            jwks_data = resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise GoogleOIDCError(
+                code="OIDC_JWKS_UNAVAILABLE",
+                message="Unable to verify Google signing keys.",
+                status=503,
+            ) from exc
+
+        key_set = JsonWebKey.import_key_set(jwks_data)
+        ttl = _parse_cache_ttl(getattr(resp, "headers", None))
+        if _JWKS_CACHE["generation"] == start_gen:
+            _JWKS_CACHE["keys"] = key_set
+            _JWKS_CACHE["expires_at"] = now + ttl
+        return key_set
+
+
+def warm_jwks_async() -> None:
+    """Warm Google's JWKS cache in a background daemon thread without blocking startup."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    now = time.monotonic()
+    if _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
+        return
+
+    def _worker() -> None:
+        try:
+            _fetch_google_jwks()
+        except GoogleOIDCError:
+            pass
+
+    thread = threading.Thread(target=_worker, name="jwks-prewarm", daemon=True)
+    thread.start()
+
+
+_SAFE_ERR_TOKEN_RE = re.compile(r"^[a-z0-9_.-]{1,64}$", re.IGNORECASE)
+
+
+def _extract_safe_provider_error(resp) -> str:
+    """Extract only a sanitized short OAuth error code from a failed HTTP response."""
+    detail = f"http_{resp.status_code}"
+    try:
+        payload = resp.json()
+    except ValueError:
+        return detail
+    if isinstance(payload, dict):
+        err = payload.get("error")
+        if isinstance(err, str) and _SAFE_ERR_TOKEN_RE.match(err):
+            return f"{detail}:{err}"
+    return detail
+
+
+def exchange_code_for_tokens(
+    *,
+    code: str,
+    client_id: str,
+    client_secret: str,
+    redirect_uri: str,
+    code_verifier: str,
+) -> str:
+    """Exchange the authorization code server-side and return only the raw ID token."""
+    try:
+        resp = http_session.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "code": code,
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+                "code_verifier": code_verifier,
+            },
+            timeout=_HTTP_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GoogleOIDCError(
+            code="OAUTH_TOKEN_EXCHANGE_FAILED",
+            message="Unable to complete Google sign-in.",
+            status=502,
+            detail_code=type(exc).__name__,
+        ) from exc
+
+    if resp.status_code != 200:
+        raise GoogleOIDCError(
+            code="OAUTH_TOKEN_EXCHANGE_FAILED",
+            message="Google rejected the authorization code.",
+            status=401,
+            detail_code=_extract_safe_provider_error(resp),
+        )
+
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise GoogleOIDCError(
+            code="OAUTH_INVALID_RESPONSE",
+            message="Invalid token response from Google.",
+            status=502,
+        ) from exc
+
+    id_token = payload.get("id_token")
+    if not id_token or not isinstance(id_token, str):
+        raise GoogleOIDCError(
+            code="OAUTH_MISSING_ID_TOKEN",
+            message="Google did not return a valid ID token.",
+            status=401,
+        )
+    return id_token
+
+
+def verify_google_id_token(
+    *,
+    id_token: str,
+    client_id: str,
+    expected_nonce: str,
+    allowed_issuers: tuple[str, ...] = ("https://accounts.google.com", "accounts.google.com"),
+) -> dict:
+    """Cryptographically verify Google's ID token and extract trusted identity claims."""
+    key_set = _fetch_google_jwks()
+    try:
+        claims = _JWT.decode(
+            id_token,
+            key_set,
+            claims_cls=CodeIDToken,
+            claims_options={
+                "iss": {"essential": True, "values": list(allowed_issuers)},
+                "aud": {"essential": True, "value": client_id},
+                "sub": {"essential": True},
+                "exp": {"essential": True},
+                "nonce": {"essential": True},
+            },
+        )
+        claims.validate()
+    except JoseError as exc:
+        # Retry once with refreshed JWKS in case Google rotated keys.
+        try:
+            key_set = _fetch_google_jwks(force_refresh=True)
+            claims = _JWT.decode(
+                id_token,
+                key_set,
+                claims_cls=CodeIDToken,
+                claims_options={
+                    "iss": {"essential": True, "values": list(allowed_issuers)},
+                    "aud": {"essential": True, "value": client_id},
+                    "sub": {"essential": True},
+                    "exp": {"essential": True},
+                    "nonce": {"essential": True},
+                },
+            )
+            claims.validate()
+        except JoseError as retry_exc:
+            raise GoogleOIDCError(
+                code="INVALID_ID_TOKEN",
+                message="Google ID token validation failed.",
+                status=401,
+            ) from (retry_exc or exc)
+
+    token_nonce = claims.get("nonce")
+    if not token_nonce or not hmac.compare_digest(str(token_nonce), str(expected_nonce)):
+        raise GoogleOIDCError(
+            code="INVALID_OAUTH_NONCE",
+            message="Invalid authentication nonce.",
+            status=401,
+        )
+
+    email = claims.get("email")
+    email_verified = claims.get("email_verified")
+    sub = claims.get("sub")
+
+    if not sub or not isinstance(sub, str):
+        raise GoogleOIDCError(
+            code="MISSING_GOOGLE_SUB",
+            message="Google account identifier is missing.",
+            status=401,
+        )
+
+    if not email or not isinstance(email, str) or email_verified is not True:
+        raise GoogleOIDCError(
+            code="EMAIL_NOT_VERIFIED",
+            message="A verified Google email address is required.",
+            status=403,
+        )
+
+    picture = claims.get("picture")
+    safe_picture = (
+        picture
+        if isinstance(picture, str) and picture.startswith("https://")
+        else None
+    )
+
+    name = claims.get("name")
+    safe_name = name.strip()[:120] if isinstance(name, str) and name.strip() else None
+
+    return {
+        "sub": sub.strip(),
+        "email": email.strip().lower(),
+        "email_verified": True,
+        "name": safe_name,
+        "picture": safe_picture,
+    }

@@ -1,0 +1,39 @@
+# Environment files (never commit secrets)
+.env
+.env.*
+!.env.example
+BACKENED/.env
+BACKENED/.env.*
+!BACKENED/.env.example
+FRONTENED/.env
+FRONTENED/.env.*
+!FRONTENED/.env.example
+
+# Python / Backend
+.venv/
+BACKENED/.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+instance/
+
+# Node / Frontend
+FRONTENED/node_modules/
+FRONTENED/dist/
+FRONTENED/.vite/
+*.local
+
+# Logs, keys, and OS files
+*.pem
+*.key
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
