@@ -416,7 +416,7 @@ def current_user():
             schema_ms,
         )
 
-    timing_payload = {
+    timing_payload: dict[str, float | str] = {
         "total_ms": round(total_ms, 2),
         "session_lookup_ms": round(session_lookup_ms, 2),
         "notif_ms": round(notif_ms, 2),
