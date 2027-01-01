@@ -2,7 +2,7 @@ import logging
 import os
 import threading
 
-from flask import Flask
+from flask import Flask, current_app, request
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import HTTPException
@@ -136,8 +136,15 @@ def _configure_logging(app: Flask) -> None:
     if gunicorn_logger.handlers:
         app.logger.handlers = list(gunicorn_logger.handlers)
         app.logger.setLevel(gunicorn_logger.level or logging.INFO)
-    elif not app.testing and not app.debug and app.logger.level == logging.NOTSET:
-        app.logger.setLevel(logging.INFO)
+    elif not app.testing and not app.debug:
+        if not app.logger.handlers:
+            handler = logging.StreamHandler()
+            handler.setFormatter(
+                logging.Formatter("[%(asctime)s] %(levelname)s in %(module)s: %(message)s")
+            )
+            app.logger.addHandler(handler)
+        if app.logger.level == logging.NOTSET:
+            app.logger.setLevel(logging.INFO)
 
 
 def _register_error_handlers(app: Flask) -> None:
@@ -194,6 +201,14 @@ def _register_error_handlers(app: Flask) -> None:
     def handle_unexpected_exception(_exc: Exception):
         try:
             db.session.rollback()
+        except Exception:
+            pass
+        try:
+            current_app.logger.error(
+                "Unhandled exception on %s: exc_type=%s",
+                request.path,
+                type(_exc).__name__,
+            )
         except Exception:
             pass
         return error_response(

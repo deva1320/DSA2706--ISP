@@ -60,6 +60,12 @@ FRONTEND_ERROR_CODE_MAP = {
     "INVALID_OAUTH_STATE": "invalid_oauth_state",
     "INVALID_OAUTH_NONCE": "invalid_oauth_state",
     "INVALID_ID_TOKEN": "google_verification_failed",
+    "OIDC_JWKS_UNAVAILABLE": "google_verification_failed",
+    "OAUTH_INVALID_RESPONSE": "google_verification_failed",
+    "OAUTH_MISSING_ID_TOKEN": "google_verification_failed",
+    "MISSING_GOOGLE_SUB": "google_verification_failed",
+    "OAUTH_TOKEN_EXCHANGE_FAILED": "google_auth_failed",
+    "OAUTH_UNEXPECTED_ERROR": "google_auth_failed",
     "OAUTH_PROVIDER_ERROR": "google_auth_cancelled",
     "DATABASE_ERROR": "database_unavailable",
     "SESSION_ERROR": "session_creation_failed",
@@ -273,6 +279,11 @@ def google_callback():
 
     stage_ref = {"stage": "token_exchange"}
     try:
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=token_exchange status=start elapsed_ms=%.2f",
+            cid,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
         t_tok = time.perf_counter()
         raw_id_token = exchange_code_for_tokens(
             code=code,
@@ -290,6 +301,11 @@ def google_callback():
         )
 
         stage_ref["stage"] = "id_token_verification"
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=id_token_verification status=start elapsed_ms=%.2f",
+            cid,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
         t_ver = time.perf_counter()
         claims = verify_google_id_token(
             id_token=raw_id_token,
@@ -300,11 +316,16 @@ def google_callback():
         verify_ms = (time.perf_counter() - t_ver) * 1000.0
         oidc_metrics = get_last_oidc_metrics()
         current_app.logger.info(
-            "OAuth timing cid=%s stage=id_token_verification status=ok verify_ms=%.2f jwks_ms=%.2f jwks_hit=%s elapsed_ms=%.2f",
+            "OAuth timing cid=%s stage=id_token_verification status=ok verify_ms=%.2f jwks_ms=%.2f jwks_hit=%s jwks_lock_ms=%.2f jwks_fetch_ms=%.2f jwks_import_ms=%.2f jwt_ms=%.2f jwks_retry=%s elapsed_ms=%.2f",
             cid,
             verify_ms,
             oidc_metrics["jwks_ms"],
             oidc_metrics["jwks_cache_hit"],
+            oidc_metrics["jwks_lock_wait_ms"],
+            oidc_metrics["jwks_fetch_ms"],
+            oidc_metrics["jwks_import_ms"],
+            oidc_metrics["jwt_decode_ms"],
+            oidc_metrics["jwks_retry"],
             (time.perf_counter() - t_cb_start) * 1000.0,
         )
 
@@ -312,6 +333,11 @@ def google_callback():
         # before starting the OAuth user/session write transaction. Never blindly
         # retry an uncertain commit.
         stage_ref["stage"] = "db_preflight"
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=db_preflight status=start elapsed_ms=%.2f",
+            cid,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
         t_pre = time.perf_counter()
         ensure_db_connection_ready(operation="oauth_preflight")
         preflight_ms = (time.perf_counter() - t_pre) * 1000.0
@@ -323,6 +349,11 @@ def google_callback():
         )
 
         stage_ref["stage"] = "user_resolution"
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=user_resolution status=start elapsed_ms=%.2f",
+            cid,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
         t_user = time.perf_counter()
         user = resolve_google_user(
             claims,
@@ -333,6 +364,11 @@ def google_callback():
         user_ms = (time.perf_counter() - t_user) * 1000.0
 
         stage_ref["stage"] = "session_creation"
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=session_creation status=start elapsed_ms=%.2f",
+            cid,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
         t_sess = time.perf_counter()
         raw_session_token = create_server_session(
             user,
@@ -351,6 +387,11 @@ def google_callback():
         session_ms = (time.perf_counter() - t_sess) * 1000.0
 
         stage_ref["stage"] = "db_commit"
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=db_commit status=start elapsed_ms=%.2f",
+            cid,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
         t_commit = time.perf_counter()
         db.session.commit()
         commit_ms = (time.perf_counter() - t_commit) * 1000.0
@@ -430,6 +471,17 @@ def google_callback():
             elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
         )
         return _frontend_error_redirect("DATABASE_ERROR")
+    except Exception as exc:
+        reset_db_session_and_pool()
+        session.clear()
+        _log_oauth_callback_failure(
+            stage_ref["stage"],
+            code="OAUTH_UNEXPECTED_ERROR",
+            cid=cid,
+            exc=exc,
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
+        )
+        return _frontend_error_redirect("OAUTH_UNEXPECTED_ERROR")
 
     return _frontend_success_redirect()
 

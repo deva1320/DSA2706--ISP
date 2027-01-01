@@ -20,6 +20,7 @@ _DEFAULT_JWKS_TTL_SECONDS = 3600
 _MIN_JWKS_TTL_SECONDS = 300
 _MAX_JWKS_TTL_SECONDS = 86400
 _HTTP_TIMEOUT = (3.05, 7.0)
+_JWKS_LOCK_TIMEOUT_SECONDS = 8.0
 _MAX_AGE_RE = re.compile(r"max-age=(\d+)", re.IGNORECASE)
 
 _JWKS_CACHE: dict = {"keys": None, "expires_at": 0.0, "generation": 0}
@@ -38,6 +39,11 @@ def get_last_oidc_metrics() -> dict:
     return {
         "jwks_ms": float(getattr(_OIDC_METRICS_LOCAL, "jwks_ms", 0.0)),
         "jwks_cache_hit": bool(getattr(_OIDC_METRICS_LOCAL, "jwks_cache_hit", False)),
+        "jwks_lock_wait_ms": float(getattr(_OIDC_METRICS_LOCAL, "jwks_lock_wait_ms", 0.0)),
+        "jwks_fetch_ms": float(getattr(_OIDC_METRICS_LOCAL, "jwks_fetch_ms", 0.0)),
+        "jwks_import_ms": float(getattr(_OIDC_METRICS_LOCAL, "jwks_import_ms", 0.0)),
+        "jwt_decode_ms": float(getattr(_OIDC_METRICS_LOCAL, "jwt_decode_ms", 0.0)),
+        "jwks_retry": bool(getattr(_OIDC_METRICS_LOCAL, "jwks_retry", False)),
     }
 
 
@@ -116,43 +122,113 @@ def build_google_authorization_url(
     return f"{GOOGLE_AUTH_URL}?{query}"
 
 
+def _set_jwks_metrics(
+    *,
+    cache_hit: bool,
+    total_ms: float,
+    lock_wait_ms: float = 0.0,
+    fetch_ms: float = 0.0,
+    import_ms: float = 0.0,
+) -> None:
+    _OIDC_METRICS_LOCAL.jwks_cache_hit = cache_hit
+    _OIDC_METRICS_LOCAL.jwks_ms = total_ms
+    _OIDC_METRICS_LOCAL.jwks_lock_wait_ms = lock_wait_ms
+    _OIDC_METRICS_LOCAL.jwks_fetch_ms = fetch_ms
+    _OIDC_METRICS_LOCAL.jwks_import_ms = import_ms
+
+
 def _fetch_google_jwks(force_refresh: bool = False):
     t0 = time.perf_counter()
     now = time.monotonic()
     if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
-        _OIDC_METRICS_LOCAL.jwks_cache_hit = True
-        _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
+        _set_jwks_metrics(
+            cache_hit=True,
+            total_ms=(time.perf_counter() - t0) * 1000.0,
+        )
         return _JWKS_CACHE["keys"]
 
-    with _JWKS_LOCK:
+    t_lock = time.perf_counter()
+    acquired = _JWKS_LOCK.acquire(timeout=_JWKS_LOCK_TIMEOUT_SECONDS)
+    lock_wait_ms = (time.perf_counter() - t_lock) * 1000.0
+    if not acquired:
+        _set_jwks_metrics(
+            cache_hit=False,
+            total_ms=(time.perf_counter() - t0) * 1000.0,
+            lock_wait_ms=lock_wait_ms,
+        )
+        raise GoogleOIDCError(
+            code="OIDC_JWKS_UNAVAILABLE",
+            message="Google signing key verification timed out. Please try again.",
+            status=503,
+            detail_code="jwks_lock_timeout",
+        )
+
+    try:
         now = time.monotonic()
         if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
-            _OIDC_METRICS_LOCAL.jwks_cache_hit = True
-            _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
+            _set_jwks_metrics(
+                cache_hit=True,
+                total_ms=(time.perf_counter() - t0) * 1000.0,
+                lock_wait_ms=lock_wait_ms,
+            )
             return _JWKS_CACHE["keys"]
         start_gen = _JWKS_CACHE["generation"]
 
+        t_fetch = time.perf_counter()
         try:
             resp = http_session.get(GOOGLE_JWKS_URL, timeout=_HTTP_TIMEOUT)
             resp.raise_for_status()
             jwks_data = resp.json()
         except (requests.RequestException, ValueError) as exc:
-            _OIDC_METRICS_LOCAL.jwks_cache_hit = False
-            _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
+            fetch_ms = (time.perf_counter() - t_fetch) * 1000.0
+            _set_jwks_metrics(
+                cache_hit=False,
+                total_ms=(time.perf_counter() - t0) * 1000.0,
+                lock_wait_ms=lock_wait_ms,
+                fetch_ms=fetch_ms,
+            )
             raise GoogleOIDCError(
                 code="OIDC_JWKS_UNAVAILABLE",
                 message="Unable to verify Google signing keys.",
                 status=503,
+                detail_code=type(exc).__name__,
             ) from exc
+        fetch_ms = (time.perf_counter() - t_fetch) * 1000.0
 
-        key_set = JsonWebKey.import_key_set(jwks_data)
+        t_import = time.perf_counter()
+        try:
+            key_set = JsonWebKey.import_key_set(jwks_data)
+        except Exception as exc:
+            import_ms = (time.perf_counter() - t_import) * 1000.0
+            _set_jwks_metrics(
+                cache_hit=False,
+                total_ms=(time.perf_counter() - t0) * 1000.0,
+                lock_wait_ms=lock_wait_ms,
+                fetch_ms=fetch_ms,
+                import_ms=import_ms,
+            )
+            raise GoogleOIDCError(
+                code="OIDC_JWKS_UNAVAILABLE",
+                message="Unable to load Google signing keys.",
+                status=503,
+                detail_code=f"import_{type(exc).__name__}",
+            ) from exc
+        import_ms = (time.perf_counter() - t_import) * 1000.0
+
         ttl = _parse_cache_ttl(getattr(resp, "headers", None))
         if _JWKS_CACHE["generation"] == start_gen:
             _JWKS_CACHE["keys"] = key_set
             _JWKS_CACHE["expires_at"] = now + ttl
-        _OIDC_METRICS_LOCAL.jwks_cache_hit = False
-        _OIDC_METRICS_LOCAL.jwks_ms = (time.perf_counter() - t0) * 1000.0
+        _set_jwks_metrics(
+            cache_hit=False,
+            total_ms=(time.perf_counter() - t0) * 1000.0,
+            lock_wait_ms=lock_wait_ms,
+            fetch_ms=fetch_ms,
+            import_ms=import_ms,
+        )
         return key_set
+    finally:
+        _JWKS_LOCK.release()
 
 
 def warm_jwks_async() -> None:
@@ -166,7 +242,7 @@ def warm_jwks_async() -> None:
     def _worker() -> None:
         try:
             _fetch_google_jwks()
-        except GoogleOIDCError:
+        except Exception:
             pass
 
     thread = threading.Thread(target=_worker, name="jwks-prewarm", daemon=True)
@@ -255,44 +331,69 @@ def verify_google_id_token(
     allowed_issuers: tuple[str, ...] = ("https://accounts.google.com", "accounts.google.com"),
 ) -> dict:
     """Cryptographically verify Google's ID token and extract trusted identity claims."""
+    _OIDC_METRICS_LOCAL.jwks_retry = False
+    _OIDC_METRICS_LOCAL.jwt_decode_ms = 0.0
+    claims_options = {
+        "iss": {"essential": True, "values": list(allowed_issuers)},
+        "aud": {"essential": True, "value": client_id},
+        "sub": {"essential": True},
+        "exp": {"essential": True},
+        "nonce": {"essential": True},
+    }
+
     key_set = _fetch_google_jwks()
+    t_jwt = time.perf_counter()
     try:
         claims = _JWT.decode(
             id_token,
             key_set,
             claims_cls=CodeIDToken,
-            claims_options={
-                "iss": {"essential": True, "values": list(allowed_issuers)},
-                "aud": {"essential": True, "value": client_id},
-                "sub": {"essential": True},
-                "exp": {"essential": True},
-                "nonce": {"essential": True},
-            },
+            claims_options=claims_options,
         )
         claims.validate()
+        _OIDC_METRICS_LOCAL.jwt_decode_ms = (time.perf_counter() - t_jwt) * 1000.0
     except JoseError as exc:
+        _OIDC_METRICS_LOCAL.jwks_retry = True
         # Retry once with refreshed JWKS in case Google rotated keys.
         try:
             key_set = _fetch_google_jwks(force_refresh=True)
+            t_jwt_retry = time.perf_counter()
             claims = _JWT.decode(
                 id_token,
                 key_set,
                 claims_cls=CodeIDToken,
-                claims_options={
-                    "iss": {"essential": True, "values": list(allowed_issuers)},
-                    "aud": {"essential": True, "value": client_id},
-                    "sub": {"essential": True},
-                    "exp": {"essential": True},
-                    "nonce": {"essential": True},
-                },
+                claims_options=claims_options,
             )
             claims.validate()
+            _OIDC_METRICS_LOCAL.jwt_decode_ms = (
+                (time.perf_counter() - t_jwt_retry) * 1000.0
+            )
         except JoseError as retry_exc:
+            _OIDC_METRICS_LOCAL.jwt_decode_ms = (time.perf_counter() - t_jwt) * 1000.0
             raise GoogleOIDCError(
                 code="INVALID_ID_TOKEN",
                 message="Google ID token validation failed.",
                 status=401,
+                detail_code=type(retry_exc).__name__,
             ) from (retry_exc or exc)
+        except GoogleOIDCError:
+            raise
+        except Exception as retry_unexpected:
+            _OIDC_METRICS_LOCAL.jwt_decode_ms = (time.perf_counter() - t_jwt) * 1000.0
+            raise GoogleOIDCError(
+                code="INVALID_ID_TOKEN",
+                message="Google ID token validation failed.",
+                status=401,
+                detail_code=f"decode_{type(retry_unexpected).__name__}",
+            ) from retry_unexpected
+    except Exception as exc:
+        _OIDC_METRICS_LOCAL.jwt_decode_ms = (time.perf_counter() - t_jwt) * 1000.0
+        raise GoogleOIDCError(
+            code="INVALID_ID_TOKEN",
+            message="Google ID token validation failed.",
+            status=401,
+            detail_code=f"decode_{type(exc).__name__}",
+        ) from exc
 
     token_nonce = claims.get("nonce")
     if not token_nonce or not hmac.compare_digest(str(token_nonce), str(expected_nonce)):

@@ -344,3 +344,220 @@ def test_role_logins_new_onboarding_expired_session_and_failure_isolation(
     assert "error=invalid_oauth_state" in fail_cb.headers["Location"]
     assert client.get("/api/auth/me").status_code == 401
 
+
+def test_callback_jwks_lock_timeout_and_import_error_handled_safely(
+    client, app_with_stub_db, rsa_keypair, monkeypatch, caplog
+):
+    app, _stub = app_with_stub_db
+    private_key, jwks = rsa_keypair
+    clear_jwks_cache()
+
+    login_res = client.get("/api/auth/google/login?cid=sp_jwks_lock_01")
+    params = parse_qs(urlparse(login_res.headers["Location"]).query)
+    raw_state = params["state"][0]
+    raw_nonce = params["nonce"][0]
+    raw_code = "secret_code_lock_test"
+    now = int(time.time())
+    tok = sign_test_id_token(
+        private_key,
+        {
+            "iss": "https://accounts.google.com",
+            "aud": app.config["GOOGLE_CLIENT_ID"],
+            "sub": "google-sub-customer-2",
+            "email": "lokesh@securepay.test",
+            "email_verified": True,
+            "name": "Kamasani Lokesh Reddy",
+            "nonce": raw_nonce,
+            "iat": now,
+            "exp": now + 300,
+        },
+    )
+    _mock_google_transport(monkeypatch, private_key=private_key, jwks=jwks, claims={})
+    monkeypatch.setattr(
+        "app.services.google_oidc.http_session.post",
+        lambda *_a, **_kw: SimpleNamespace(status_code=200, json=lambda: {"id_token": tok}),
+    )
+
+    # 1. Unexpected JsonWebKey.import_key_set crash maps cleanly to OIDC_JWKS_UNAVAILABLE
+    monkeypatch.setattr(
+        "app.services.google_oidc.JsonWebKey.import_key_set",
+        lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad jwks payload")),
+    )
+    with caplog.at_level(logging.INFO):
+        res1 = client.get(f"/api/auth/google/callback?code={raw_code}&state={raw_state}")
+    assert res1.status_code == 302
+    assert "error=google_verification_failed" in res1.headers["Location"]
+    assert client.get("/api/auth/me").status_code == 401
+    assert "stage=token_exchange status=start" in caplog.text
+    assert "stage=id_token_verification status=start" in caplog.text
+    assert "stage=id_token_verification code=OIDC_JWKS_UNAVAILABLE" in caplog.text
+    assert "detail=import_ValueError" in caplog.text
+    assert raw_code not in caplog.text
+    assert tok not in caplog.text
+
+    # 2. Bounded JWKS lock timeout never hangs indefinitely
+    clear_jwks_cache()
+    login_res2 = client.get("/api/auth/google/login?cid=sp_jwks_lock_02")
+    params2 = parse_qs(urlparse(login_res2.headers["Location"]).query)
+
+    class _BusyLock:
+        def acquire(self, timeout=None):
+            return False
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr("app.services.google_oidc._JWKS_LOCK", _BusyLock())
+    with caplog.at_level(logging.WARNING):
+        res2 = client.get(
+            f"/api/auth/google/callback?code={raw_code}&state={params2['state'][0]}"
+        )
+    assert res2.status_code == 302
+    assert "error=google_verification_failed" in res2.headers["Location"]
+    assert "cid=sp_jwks_lock_02 stage=id_token_verification code=OIDC_JWKS_UNAVAILABLE" in caplog.text
+    assert "detail=jwks_lock_timeout" in caplog.text
+
+
+def test_callback_unexpected_exception_returns_controlled_redirect_and_logs_safely(
+    client, app_with_stub_db, rsa_keypair, monkeypatch, caplog
+):
+    app, _stub = app_with_stub_db
+    private_key, jwks = rsa_keypair
+    clear_jwks_cache()
+
+    login_res = client.get("/api/auth/google/login?cid=sp_unexpected_01")
+    params = parse_qs(urlparse(login_res.headers["Location"]).query)
+    raw_state = params["state"][0]
+    raw_nonce = params["nonce"][0]
+    raw_code = "secret_code_unexpected_999"
+    now = int(time.time())
+    tok = sign_test_id_token(
+        private_key,
+        {
+            "iss": "https://accounts.google.com",
+            "aud": app.config["GOOGLE_CLIENT_ID"],
+            "sub": "google-sub-customer-2",
+            "email": "lokesh@securepay.test",
+            "email_verified": True,
+            "name": "Kamasani Lokesh Reddy",
+            "nonce": raw_nonce,
+            "iat": now,
+            "exp": now + 300,
+        },
+    )
+    _mock_google_transport(monkeypatch, private_key=private_key, jwks=jwks, claims={})
+    monkeypatch.setattr(
+        "app.services.google_oidc.http_session.post",
+        lambda *_a, **_kw: SimpleNamespace(status_code=200, json=lambda: {"id_token": tok}),
+    )
+    monkeypatch.setattr(
+        "app.routes.auth.verify_google_id_token",
+        lambda **_kw: (_ for _ in ()).throw(RuntimeError("unexpected crypto engine fault")),
+    )
+
+    with caplog.at_level(logging.INFO):
+        res = client.get(f"/api/auth/google/callback?code={raw_code}&state={raw_state}")
+
+    assert res.status_code == 302
+    assert "error=google_auth_failed" in res.headers["Location"]
+    assert client.get("/api/auth/me").status_code == 401
+    assert (
+        "cid=sp_unexpected_01 stage=id_token_verification code=OAUTH_UNEXPECTED_ERROR exc_type=RuntimeError"
+        in caplog.text
+    )
+    assert raw_code not in caplog.text
+    assert tok not in caplog.text
+
+
+def test_concurrent_oauth_callbacks_thread_safe_jwks_single_fetch(
+    app_with_stub_db, rsa_keypair, monkeypatch, caplog
+):
+    import threading
+
+    app, _stub = app_with_stub_db
+    private_key, jwks = rsa_keypair
+    clear_jwks_cache()
+    jwks_calls = {"count": 0}
+
+    def fake_post(*_args, **_kwargs):
+        # Extract code-mapped token queued per client below
+        data = _kwargs.get("data") or {}
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"id_token": token_by_code[data["code"]]},
+        )
+
+    def fake_get(*_args, **_kwargs):
+        jwks_calls["count"] += 1
+        time.sleep(0.05)
+        return SimpleNamespace(
+            status_code=200,
+            headers={"Cache-Control": "public, max-age=1800"},
+            raise_for_status=lambda: None,
+            json=lambda: jwks,
+        )
+
+    monkeypatch.setattr("app.services.google_oidc.http_session.post", fake_post)
+    monkeypatch.setattr("app.services.google_oidc.http_session.get", fake_get)
+
+    token_by_code = {}
+    prepared = []
+    for idx, (sub, email, name) in enumerate(
+        (
+            ("google-sub-customer-2", "lokesh@securepay.test", "Kamasani Lokesh Reddy"),
+            ("google-sub-merchant-1", "deva@securepay.test", "Voluvoju Deva Chary"),
+        ),
+        start=1,
+    ):
+        c = app.test_client()
+        cid = f"sp_conc_{idx:02d}"
+        login_res = c.get(f"/api/auth/google/login?cid={cid}")
+        params = parse_qs(urlparse(login_res.headers["Location"]).query)
+        code = f"code_conc_{idx}"
+        now = int(time.time())
+        token_by_code[code] = sign_test_id_token(
+            private_key,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": app.config["GOOGLE_CLIENT_ID"],
+                "sub": sub,
+                "email": email,
+                "email_verified": True,
+                "name": name,
+                "nonce": params["nonce"][0],
+                "iat": now,
+                "exp": now + 300,
+            },
+        )
+        prepared.append((c, code, params["state"][0]))
+
+    barrier = threading.Barrier(2)
+    results = []
+    errors = []
+
+    def _worker(item):
+        c, code, st = item
+        try:
+            barrier.wait(timeout=5)
+            cb = c.get(f"/api/auth/google/callback?code={code}&state={st}")
+            me = c.get("/api/auth/me")
+            results.append((cb.status_code, me.status_code))
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(p,)) for p in prepared]
+    with caplog.at_level(logging.INFO):
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+    assert not errors
+    assert results == [(302, 200), (302, 200)]
+    # Single-flight JWKS lock ensures only one outbound JWKS fetch under cold concurrency
+    assert jwks_calls["count"] == 1
+    assert "jwks_lock_ms=" in caplog.text
+    assert "jwks_fetch_ms=" in caplog.text
+    assert "jwks_import_ms=" in caplog.text
+    assert "jwt_ms=" in caplog.text
+
