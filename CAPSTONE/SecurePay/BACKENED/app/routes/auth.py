@@ -70,18 +70,22 @@ def _log_oauth_callback_failure(
     stage: str,
     *,
     code: str,
+    cid: str = "unavailable",
     exc: Exception | None = None,
     detail: str | None = None,
+    elapsed_ms: float | None = None,
 ) -> None:
-    """Log sanitized callback failure stage and exception types without secrets."""
+    """Log sanitized callback failure stage, correlation ID, and exception types without secrets."""
     exc_type = type(exc).__name__ if exc is not None else "None"
     orig_exc = getattr(exc, "orig", None)
     orig_type = type(orig_exc).__name__ if orig_exc is not None else None
-    parts = [f"stage={stage}", f"code={code}", f"exc_type={exc_type}"]
+    parts = [f"cid={cid}", f"stage={stage}", f"code={code}", f"exc_type={exc_type}"]
     if orig_type:
         parts.append(f"orig_type={orig_type}")
     if detail:
         parts.append(f"detail={detail}")
+    if elapsed_ms is not None:
+        parts.append(f"elapsed_ms={elapsed_ms:.2f}")
     current_app.logger.warning("Google OAuth callback failed: %s", " ".join(parts))
 
 
@@ -158,11 +162,29 @@ def google_login():
 def google_callback():
     """Validate Google OIDC callback, enforce provisioning, and create app session."""
     t_cb_start = time.perf_counter()
-    cid = _normalize_correlation_id(session.pop("oauth_cid", None))
+    raw_cid = session.pop("oauth_cid", None)
+    cid = (
+        raw_cid.strip()
+        if isinstance(raw_cid, str) and _CORRELATION_ID_RE.match(raw_cid.strip())
+        else "unavailable"
+    )
     client_ip = request.remote_addr or "unknown"
     user_agent = request.headers.get("User-Agent")
 
+    current_app.logger.info(
+        "OAuth timing cid=%s stage=callback_enter elapsed_ms=%.2f has_session_state=%s",
+        cid,
+        (time.perf_counter() - t_cb_start) * 1000.0,
+        bool(session.get("oauth_state")),
+    )
+
     if not oauth_rate_limiter.allow(f"callback:{client_ip}"):
+        _log_oauth_callback_failure(
+            "rate_limit",
+            code="RATE_LIMITED",
+            cid=cid,
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
+        )
         return error_response(
             code="RATE_LIMITED",
             message="Too many authentication callbacks. Please try again shortly.",
@@ -174,7 +196,12 @@ def google_callback():
     code_verifier = session.pop("oauth_code_verifier", None)
 
     if request.args.get("error"):
-        _log_oauth_callback_failure("provider_error", code="OAUTH_PROVIDER_ERROR")
+        _log_oauth_callback_failure(
+            "provider_error",
+            code="OAUTH_PROVIDER_ERROR",
+            cid=cid,
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
+        )
         record_login_event(
             "login_failure",
             failure_code="OAUTH_PROVIDER_ERROR",
@@ -213,7 +240,9 @@ def google_callback():
         _log_oauth_callback_failure(
             "state_pkce_validation",
             code="INVALID_OAUTH_STATE",
+            cid=cid,
             detail=detail,
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
         )
         record_login_event(
             "login_failure",
@@ -232,7 +261,9 @@ def google_callback():
         _log_oauth_callback_failure(
             "oauth_config_validation",
             code="OAUTH_NOT_CONFIGURED",
+            cid=cid,
             exc=exc,
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
         )
         return error_response(
             code="OAUTH_NOT_CONFIGURED",
@@ -251,6 +282,12 @@ def google_callback():
             code_verifier=code_verifier,
         )
         token_ms = (time.perf_counter() - t_tok) * 1000.0
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=token_exchange status=ok token_ms=%.2f elapsed_ms=%.2f",
+            cid,
+            token_ms,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
 
         stage_ref["stage"] = "id_token_verification"
         t_ver = time.perf_counter()
@@ -262,6 +299,14 @@ def google_callback():
         )
         verify_ms = (time.perf_counter() - t_ver) * 1000.0
         oidc_metrics = get_last_oidc_metrics()
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=id_token_verification status=ok verify_ms=%.2f jwks_ms=%.2f jwks_hit=%s elapsed_ms=%.2f",
+            cid,
+            verify_ms,
+            oidc_metrics["jwks_ms"],
+            oidc_metrics["jwks_cache_hit"],
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
 
         # Clear any stale pooled connection via an idempotent preflight SELECT 1
         # before starting the OAuth user/session write transaction. Never blindly
@@ -270,6 +315,12 @@ def google_callback():
         t_pre = time.perf_counter()
         ensure_db_connection_ready(operation="oauth_preflight")
         preflight_ms = (time.perf_counter() - t_pre) * 1000.0
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=db_preflight status=ok preflight_ms=%.2f elapsed_ms=%.2f",
+            cid,
+            preflight_ms,
+            (time.perf_counter() - t_cb_start) * 1000.0,
+        )
 
         stage_ref["stage"] = "user_resolution"
         t_user = time.perf_counter()
@@ -306,8 +357,17 @@ def google_callback():
 
         apply_server_session_cookie(user.id, raw_session_token)
         cb_total_ms = (time.perf_counter() - t_cb_start) * 1000.0
-        session["post_auth_cid"] = cid
+        if cid != "unavailable":
+            session["post_auth_cid"] = cid
         session["post_auth_cb_ms"] = round(cb_total_ms, 2)
+        current_app.logger.info(
+            "OAuth timing cid=%s stage=user_and_session status=ok user_ms=%.2f session_ms=%.2f commit_ms=%.2f elapsed_ms=%.2f",
+            cid,
+            user_ms,
+            session_ms,
+            commit_ms,
+            cb_total_ms,
+        )
         current_app.logger.info(
             "OAuth timing cid=%s stage=callback outcome=success total_ms=%.2f token_ms=%.2f verify_ms=%.2f jwks_ms=%.2f jwks_hit=%s preflight_ms=%.2f user_ms=%.2f session_ms=%.2f commit_ms=%.2f",
             cid,
@@ -327,8 +387,10 @@ def google_callback():
         _log_oauth_callback_failure(
             stage_ref["stage"],
             code=exc.code,
+            cid=cid,
             exc=exc,
             detail=getattr(exc, "detail_code", None),
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
         )
         record_login_event(
             "login_failure",
@@ -340,7 +402,13 @@ def google_callback():
     except AuthenticationError as exc:
         reset_db_session_and_pool()
         session.clear()
-        _log_oauth_callback_failure(stage_ref["stage"], code=exc.code, exc=exc)
+        _log_oauth_callback_failure(
+            stage_ref["stage"],
+            code=exc.code,
+            cid=cid,
+            exc=exc,
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
+        )
         record_login_event(
             "login_failure",
             user_id=exc.user_id,
@@ -356,8 +424,10 @@ def google_callback():
         _log_oauth_callback_failure(
             stage_ref["stage"],
             code="DATABASE_ERROR",
+            cid=cid,
             exc=exc,
             detail=diag.category,
+            elapsed_ms=(time.perf_counter() - t_cb_start) * 1000.0,
         )
         return _frontend_error_redirect("DATABASE_ERROR")
 

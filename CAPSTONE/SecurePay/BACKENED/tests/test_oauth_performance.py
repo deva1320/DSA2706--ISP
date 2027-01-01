@@ -163,12 +163,110 @@ def test_cold_vs_warm_login_jwks_cache_correlation_and_zero_secret_logs(
         assert flush_calls["count"] == 0
 
     log_text = caplog.text
-    assert "cid=sp_cold_001" in log_text
+    assert "cid=sp_cold_001 stage=callback_enter" in log_text
+    assert "cid=sp_cold_001 stage=token_exchange status=ok" in log_text
+    assert "cid=sp_cold_001 stage=id_token_verification status=ok" in log_text
+    assert "cid=sp_cold_001 stage=db_preflight status=ok" in log_text
+    assert "cid=sp_cold_001 stage=user_and_session status=ok" in log_text
     assert "jwks_hit=False" in log_text
-    assert "cid=sp_warm_002" in log_text
+    assert "cid=sp_warm_002 stage=callback_enter" in log_text
     assert "jwks_hit=True" in log_text
     assert "auth_code_" not in log_text
     assert "lokesh@securepay.test" not in log_text
+    assert app.config["GOOGLE_CLIENT_SECRET"] not in log_text
+
+
+def test_callback_stage_diagnostic_logging_correlation_unavailable_and_failure_isolation(
+    client, app_with_stub_db, rsa_keypair, monkeypatch, caplog
+):
+    app, stub = app_with_stub_db
+    private_key, jwks = rsa_keypair
+
+    # 1. Callback without session/cid emits cid=unavailable and rejects safely
+    with caplog.at_level(logging.INFO):
+        unavail_res = client.get("/api/auth/google/callback?code=no_cookie_code&state=no_cookie_state")
+    assert unavail_res.status_code == 302
+    assert "error=invalid_oauth_state" in unavail_res.headers["Location"]
+    assert "cid=unavailable stage=callback_enter" in caplog.text
+    assert "cid=unavailable stage=state_pkce_validation code=INVALID_OAUTH_STATE" in caplog.text
+    assert "no_cookie_code" not in caplog.text
+    assert "no_cookie_state" not in caplog.text
+
+    caplog.clear()
+
+    # 2. Failure after initiation preserves correlation ID while redacting secrets/tokens/PII
+    login_res = client.get("/api/auth/google/login?cid=sp_fail_trace_01")
+    assert login_res.status_code == 302
+    params = parse_qs(urlparse(login_res.headers["Location"]).query)
+
+    raw_code = "secret-callback-auth-code-007"
+    with client.session_transaction() as sess:
+        raw_verifier = sess.get("oauth_code_verifier", "")
+    raw_state = params["state"][0]
+    raw_nonce = params["nonce"][0]
+
+    now = int(time.time())
+    tok = sign_test_id_token(
+        private_key,
+        {
+            "iss": "https://accounts.google.com",
+            "aud": app.config["GOOGLE_CLIENT_ID"],
+            "sub": "google-sub-customer-2",
+            "email": "lokesh@securepay.test",
+            "email_verified": True,
+            "name": "Kamasani Lokesh Reddy",
+            "nonce": raw_nonce,
+            "iat": now,
+            "exp": now + 300,
+        },
+    )
+    _mock_google_transport(
+        monkeypatch,
+        private_key=private_key,
+        jwks=jwks,
+        claims={},
+    )
+    monkeypatch.setattr(
+        "app.services.google_oidc.http_session.post",
+        lambda *_a, **_kw: SimpleNamespace(status_code=200, json=lambda: {"id_token": tok}),
+    )
+
+    from sqlalchemy.exc import OperationalError
+
+    monkeypatch.setattr(
+        stub,
+        "commit",
+        lambda: (_ for _ in ()).throw(
+            OperationalError("COMMIT", {}, TimeoutError("postgres://user:secretpw@db/host timeout"))
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        fail_res = client.get(
+            f"/api/auth/google/callback?code={raw_code}&state={raw_state}"
+        )
+
+    assert fail_res.status_code == 302
+    assert "error=database_unavailable" in fail_res.headers["Location"]
+    assert client.get("/api/auth/me").status_code == 401
+
+    logs = caplog.text
+    assert "cid=sp_fail_trace_01 stage=callback_enter" in logs
+    assert "cid=sp_fail_trace_01 stage=token_exchange status=ok" in logs
+    assert "cid=sp_fail_trace_01 stage=id_token_verification status=ok" in logs
+    assert "cid=sp_fail_trace_01 stage=db_preflight status=ok" in logs
+    assert "cid=sp_fail_trace_01 stage=db_commit code=DATABASE_ERROR exc_type=OperationalError" in logs
+    for forbidden in (
+        raw_code,
+        raw_verifier,
+        raw_state,
+        raw_nonce,
+        tok,
+        "lokesh@securepay.test",
+        "secretpw",
+        app.config["GOOGLE_CLIENT_SECRET"],
+    ):
+        assert forbidden and forbidden not in logs
 
 
 def test_role_logins_new_onboarding_expired_session_and_failure_isolation(
