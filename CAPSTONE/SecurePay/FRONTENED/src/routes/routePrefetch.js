@@ -12,6 +12,7 @@ const PREFETCHERS = {
   '/admin/users': () => import('../pages/admin/AdminUsersRoles'),
   '/admin/fraud-alerts': () => import('../pages/admin/AdminFraudAlerts'),
   '/admin/audit-logs': () => import('../pages/admin/AdminAuditLogs'),
+  '/admin/login-history': () => import('../pages/admin/AdminLoginHistory'),
   '/admin/transactions': () => import('../pages/admin/AdminTransactions'),
   '/admin/system': () => import('../pages/admin/AdminSystemOverview'),
 };

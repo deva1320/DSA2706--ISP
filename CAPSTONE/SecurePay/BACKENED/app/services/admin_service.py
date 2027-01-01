@@ -12,7 +12,9 @@ from app.models.fraud_alert import (
     VALID_ALERT_STATUSES,
     FraudAlert,
 )
+from app.models.login_history import VALID_LOGIN_EVENTS, LoginHistory
 from app.models.merchant import Merchant
+from app.models.notification import Notification, NotificationOutbox
 from app.models.transaction import Transaction
 from app.models.user import VALID_ROLES, User
 from app.services.schema_readiness import (
@@ -644,6 +646,154 @@ def list_transactions_paginated(
         )
     return {
         "items": [serialize_transaction(row) for row in rows],
+        "total": total,
+        "page": current_page,
+        "per_page": bounded_per_page,
+        "total_pages": total_pages,
+    }
+
+
+def get_admin_notification_system_status() -> dict:
+    """Return safe persistent notification & outbox status without failing on Stage 3."""
+    if not is_stage4_schema_ready():
+        return {
+            "schema_ready": False,
+            "status": "pending_migration_0004",
+            "pending_outbox": 0,
+            "delivered_outbox": 0,
+            "failed_outbox": 0,
+            "total_notifications": 0,
+        }
+
+    if hasattr(db.session, "execute"):
+        stmt = select(
+            select(func.count(NotificationOutbox.id))
+            .where(NotificationOutbox.status == "pending")
+            .scalar_subquery()
+            .label("pending_cnt"),
+            select(func.count(NotificationOutbox.id))
+            .where(NotificationOutbox.status == "delivered")
+            .scalar_subquery()
+            .label("delivered_cnt"),
+            select(func.count(NotificationOutbox.id))
+            .where(NotificationOutbox.status == "failed")
+            .scalar_subquery()
+            .label("failed_cnt"),
+            select(func.count(Notification.id))
+            .scalar_subquery()
+            .label("total_notifs"),
+        )
+        row = db.session.execute(stmt).one()
+        pending_cnt = int(row.pending_cnt or 0)
+        delivered_cnt = int(row.delivered_cnt or 0)
+        failed_cnt = int(row.failed_cnt or 0)
+        total_notifs = int(row.total_notifs or 0)
+    else:
+        all_outbox = db.session.query(NotificationOutbox).all()
+        pending_cnt = sum(1 for o in all_outbox if o.status == "pending")
+        delivered_cnt = sum(1 for o in all_outbox if o.status == "delivered")
+        failed_cnt = sum(1 for o in all_outbox if o.status == "failed")
+        total_notifs = db.session.query(Notification).count()
+
+    return {
+        "schema_ready": True,
+        "status": "degraded" if failed_cnt > 0 else "operational",
+        "pending_outbox": pending_cnt,
+        "delivered_outbox": delivered_cnt,
+        "failed_outbox": failed_cnt,
+        "total_notifications": total_notifs,
+    }
+
+
+def list_login_history_paginated(
+    *,
+    search: str = "",
+    event_type: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    page: int = 1,
+    per_page: int = 15,
+) -> dict:
+    """Return paginated, filtered authentication events without exposing tokens or secrets."""
+    bounded_per_page = min(50, max(1, int(per_page)))
+    cleaned_search = (search or "").strip()[:100]
+    cleaned_event = (event_type or "").strip().lower()
+
+    query = db.session.query(LoginHistory)
+    if hasattr(query, "options"):
+        query = query.options(joinedload(LoginHistory.user))
+
+    if cleaned_event in VALID_LOGIN_EVENTS:
+        query = query.filter(LoginHistory.event_type == cleaned_event)
+
+    dt_from = _parse_iso_date(date_from, end_of_day=False)
+    dt_to = _parse_iso_date(date_to, end_of_day=True)
+    if dt_from is not None:
+        query = query.filter(LoginHistory.occurred_at >= dt_from)
+    if dt_to is not None:
+        query = query.filter(LoginHistory.occurred_at <= dt_to)
+
+    if cleaned_search and hasattr(db.session, "execute"):
+        pattern = f"%{cleaned_search}%"
+        query = query.outerjoin(LoginHistory.user).filter(
+            or_(
+                LoginHistory.event_type.ilike(pattern),
+                LoginHistory.failure_code.ilike(pattern),
+                LoginHistory.ip_address.ilike(pattern),
+                User.email.ilike(pattern),
+                User.full_name.ilike(pattern),
+            )
+        )
+
+    if cleaned_search and not hasattr(db.session, "execute"):
+        needle = cleaned_search.lower()
+        all_rows = query.order_by(
+            LoginHistory.occurred_at.desc(), LoginHistory.id.desc()
+        ).all()
+        matched_rows = []
+        for row in all_rows:
+            usr = getattr(row, "user", None)
+            if (
+                needle in (row.event_type or "").lower()
+                or needle in (row.failure_code or "").lower()
+                or needle in (row.ip_address or "").lower()
+                or needle in (getattr(usr, "email", "") or "").lower()
+                or needle in (getattr(usr, "full_name", "") or "").lower()
+            ):
+                matched_rows.append(row)
+        total = len(matched_rows)
+        total_pages = max(1, ceil(total / bounded_per_page)) if total else 1
+        current_page = min(max(1, int(page)), total_pages)
+        offset = (current_page - 1) * bounded_per_page
+        rows = matched_rows[offset : offset + bounded_per_page]
+    else:
+        rows, total, current_page, total_pages = _paginate_query(
+            query,
+            order_by_clauses=(LoginHistory.occurred_at.desc(), LoginHistory.id.desc()),
+            page=page,
+            per_page=bounded_per_page,
+        )
+
+    items = []
+    for row in rows:
+        usr = getattr(row, "user", None)
+        items.append(
+            {
+                "id": row.id,
+                "user_id": row.user_id,
+                "user_email": usr.email if usr else None,
+                "user_name": usr.full_name if usr else None,
+                "event_type": row.event_type,
+                "provider": row.provider,
+                "failure_code": row.failure_code,
+                "ip_address": row.ip_address,
+                "user_agent": row.user_agent,
+                "occurred_at": row.occurred_at.isoformat() if row.occurred_at else None,
+            }
+        )
+
+    return {
+        "items": items,
         "total": total,
         "page": current_page,
         "per_page": bounded_per_page,

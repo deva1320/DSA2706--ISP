@@ -43,6 +43,7 @@ export function AdminUsersRoles() {
   const [successMsg, setSuccessMsg] = useState('');
 
   const [pendingChange, setPendingChange] = useState(null);
+  const [selectedUser, setSelectedUser] = useState(null);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -290,7 +291,20 @@ export function AdminUsersRoles() {
                           : 'Never signed in'}
                       </span>
                     </td>
-                    <td className="px-5 py-4 text-right">{renderRoleAction(item)}</td>
+                    <td className="px-5 py-4 text-right">
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedUser(selectedUser?.id === item.id ? null : item)
+                          }
+                          className="inline-flex items-center px-2.5 py-1.5 rounded-lg border border-[#E8E8EF] bg-white hover:bg-[#F7F7FA] text-xs font-medium text-[#172033]"
+                        >
+                          {selectedUser?.id === item.id ? 'Hide' : 'Details'}
+                        </button>
+                        {renderRoleAction(item)}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -315,11 +329,70 @@ export function AdminUsersRoles() {
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                   <RoleBadge role={item.role} />
-                  {renderRoleAction(item)}
+                  <div className="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedUser(selectedUser?.id === item.id ? null : item)
+                      }
+                      className="inline-flex items-center px-2.5 py-1.5 rounded-lg border border-[#E8E8EF] bg-white hover:bg-[#F7F7FA] text-xs font-medium text-[#172033]"
+                    >
+                      {selectedUser?.id === item.id ? 'Hide' : 'Details'}
+                    </button>
+                    {renderRoleAction(item)}
+                  </div>
                 </div>
               </article>
             ))}
           </div>
+
+          {selectedUser && (
+            <section className="bg-white border border-[#E8E8EF] rounded-2xl shadow-card p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#172033]">
+                  Account Details — {selectedUser.full_name || selectedUser.email}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSelectedUser(null)}
+                  className="text-xs font-medium text-[#5F259F] hover:underline"
+                >
+                  Close
+                </button>
+              </div>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <dt className="text-[#697386]">User ID / Username</dt>
+                  <dd className="font-mono font-medium text-[#172033]">
+                    #{selectedUser.id} · {selectedUser.username || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#697386]">Verified Google Email</dt>
+                  <dd className="font-medium text-[#172033] truncate">
+                    {selectedUser.email}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#697386]">Sign-In Activity</dt>
+                  <dd className="text-[#172033]">
+                    {selectedUser.login_count ?? 0} total ·{' '}
+                    {selectedUser.last_login_at
+                      ? new Date(selectedUser.last_login_at).toLocaleString()
+                      : 'Never signed in'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#697386]">Merchant Profile</dt>
+                  <dd className="text-[#172033]">
+                    {selectedUser.merchant
+                      ? `${selectedUser.merchant.merchant_name} (${selectedUser.merchant.merchant_code})`
+                      : 'Not a merchant'}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          )}
 
           {/* Pagination */}
           {usersData.total_pages > 1 && (

@@ -154,9 +154,13 @@ def customer_payments():
         "completed": ("completed",),
         "cancelled": ("cancelled",),
         "verified": ("verified",),
-        "all": ("completed", "cancelled", "verified"),
+        "expired": ("expired",),
+        "all": ("completed", "cancelled", "verified", "expired"),
     }
-    statuses = status_map.get(raw_status, ("completed", "cancelled"))
+    statuses = status_map.get(
+        raw_status,
+        ("completed", "cancelled", "verified", "expired"),
+    )
 
     data = run_with_db_retry(
         lambda: list_transactions_paginated(

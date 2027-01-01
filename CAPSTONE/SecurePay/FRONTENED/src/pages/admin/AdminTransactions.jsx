@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Receipt,
   RefreshCw,
   RotateCcw,
@@ -54,9 +56,11 @@ export function AdminTransactions() {
   });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [customerIdFilter, setCustomerIdFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
+  const [expandedTxId, setExpandedTxId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -69,6 +73,7 @@ export function AdminTransactions() {
         const res = await fetchAdminTransactions({
           q: search,
           status: statusFilter,
+          customerId: customerIdFilter,
           dateFrom,
           dateTo,
           page,
@@ -92,7 +97,7 @@ export function AdminTransactions() {
         setLoading(false);
       }
     },
-    [search, statusFilter, dateFrom, dateTo, page]
+    [search, statusFilter, customerIdFilter, dateFrom, dateTo, page]
   );
 
   useEffect(() => {
@@ -104,12 +109,13 @@ export function AdminTransactions() {
   function handleClearFilters() {
     setSearch('');
     setStatusFilter('');
+    setCustomerIdFilter('');
     setDateFrom('');
     setDateTo('');
     setPage(1);
   }
 
-  const hasFilters = Boolean(search || statusFilter || dateFrom || dateTo || page > 1);
+  const hasFilters = Boolean(search || statusFilter || customerIdFilter || dateFrom || dateTo || page > 1);
 
   return (
     <div className="space-y-6">
@@ -131,7 +137,7 @@ export function AdminTransactions() {
       />
 
       {/* Safe Filter Controls */}
-      <div className="bg-white border border-[#E8E8EF] rounded-2xl shadow-card p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      <div className="bg-white border border-[#E8E8EF] rounded-2xl shadow-card p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
         <div className="lg:col-span-2">
           <label
             htmlFor="admin-tx-search"
@@ -153,6 +159,26 @@ export function AdminTransactions() {
               className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-[#E8E8EF] bg-white text-[#172033]"
             />
           </div>
+        </div>
+        <div>
+          <label
+            htmlFor="admin-tx-customer"
+            className="block text-xs font-medium text-[#697386] mb-1"
+          >
+            Customer ID
+          </label>
+          <input
+            id="admin-tx-customer"
+            type="number"
+            min="1"
+            value={customerIdFilter}
+            onChange={(e) => {
+              setCustomerIdFilter(e.target.value);
+              setPage(1);
+            }}
+            placeholder="All IDs"
+            className="w-full px-3 py-2 text-sm rounded-lg border border-[#E8E8EF] bg-white text-[#172033]"
+          />
         </div>
         <div>
           <label
@@ -261,6 +287,7 @@ export function AdminTransactions() {
                   <th className="px-5 py-3 font-semibold">Status</th>
                   <th className="px-5 py-3 font-semibold">Key ID</th>
                   <th className="px-5 py-3 font-semibold">Date</th>
+                  <th className="px-5 py-3 font-semibold text-right">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -269,42 +296,97 @@ export function AdminTransactions() {
                     label: tx.status || 'Unknown',
                     classes: 'bg-slate-100 text-slate-700 border-slate-200',
                   };
+                  const isExpanded = expandedTxId === tx.id;
                   return (
-                    <tr key={tx.id}>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-700">
-                        {tx.request_id || `#${tx.id}`}
-                      </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-700">
-                        {tx.merchant_code || tx.merchant_id}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                        {tx.customer_id ? `User #${tx.customer_id}` : '—'}
-                      </td>
-                      <td className="px-5 py-3.5 font-medium text-slate-900">
-                        {tx.currency} {tx.amount}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.classes}`}
-                        >
-                          {statusMeta.label}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                        {tx.key_id || '—'}
-                      </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-500">
-                        {tx.completed_at
-                          ? `Completed: ${new Date(tx.completed_at).toLocaleString()}`
-                          : tx.cancelled_at
-                          ? `Cancelled: ${new Date(tx.cancelled_at).toLocaleString()}`
-                          : tx.verified_at
-                          ? `Verified: ${new Date(tx.verified_at).toLocaleString()}`
-                          : tx.created_at
-                          ? `Created: ${new Date(tx.created_at).toLocaleString()}`
-                          : '—'}
-                      </td>
-                    </tr>
+                    <Fragment key={tx.id}>
+                      <tr>
+                        <td className="px-5 py-3.5 font-mono text-xs text-slate-700">
+                          {tx.request_id || `#${tx.id}`}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs text-slate-700">
+                          {tx.merchant_code || tx.merchant_id}
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
+                          {tx.customer_id ? `User #${tx.customer_id}` : '—'}
+                        </td>
+                        <td className="px-5 py-3.5 font-medium text-slate-900">
+                          {tx.currency} {tx.amount}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.classes}`}
+                          >
+                            {statusMeta.label}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
+                          {tx.key_id || '—'}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs text-slate-500">
+                          {tx.completed_at
+                            ? `Completed: ${new Date(tx.completed_at).toLocaleString()}`
+                            : tx.cancelled_at
+                            ? `Cancelled: ${new Date(tx.cancelled_at).toLocaleString()}`
+                            : tx.verified_at
+                            ? `Verified: ${new Date(tx.verified_at).toLocaleString()}`
+                            : tx.created_at
+                            ? `Created: ${new Date(tx.created_at).toLocaleString()}`
+                            : '—'}
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTxId(isExpanded ? null : tx.id)
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-[#5F259F] hover:bg-[#F3EAFE]/50"
+                          >
+                            <span>{isExpanded ? 'Hide' : 'Inspect'}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr key={`${tx.id}-details`} className="bg-[#F7F7FA]/80">
+                          <td colSpan={8} className="px-5 py-4 text-xs">
+                            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                              <div>
+                                <dt className="text-[#697386]">Merchant Name</dt>
+                                <dd className="font-semibold text-[#172033]">
+                                  {tx.merchant_name || '—'} ({tx.merchant_code || `#${tx.merchant_id}`})
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-[#697386]">Description</dt>
+                                <dd className="font-medium text-[#172033]">
+                                  {tx.description || '—'}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-[#697386]">Issued / Expires</dt>
+                                <dd className="text-[#172033]">
+                                  {tx.created_at ? new Date(tx.created_at).toLocaleString() : '—'}
+                                  {' → '}
+                                  {tx.expires_at ? new Date(tx.expires_at).toLocaleString() : '—'}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-[#697386]">Lifecycle Timestamps</dt>
+                                <dd className="text-[#172033]">
+                                  {tx.verified_at ? `Verified: ${new Date(tx.verified_at).toLocaleString()}` : 'Not verified'}
+                                  {tx.completed_at ? ` · Paid: ${new Date(tx.completed_at).toLocaleString()}` : ''}
+                                  {tx.cancelled_at ? ` · Cancelled: ${new Date(tx.cancelled_at).toLocaleString()}` : ''}
+                                </dd>
+                              </div>
+                            </dl>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>

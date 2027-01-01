@@ -5,10 +5,12 @@ from app.extensions import db
 from app.security.auth import roles_required
 from app.services.admin_service import (
     AdminServiceError,
+    get_admin_notification_system_status,
     get_admin_overview_stats,
     get_admin_status_breakdowns,
     list_audit_logs_paginated,
     list_fraud_alerts_paginated,
+    list_login_history_paginated,
     list_recent_transactions,
     list_transactions_paginated,
     list_users_paginated,
@@ -38,9 +40,10 @@ def admin_overview():
         recent_transactions = list_recent_transactions(limit=5)
         recent_activity = list_audit_logs_paginated(page=1, per_page=5).get("items", [])
         unread_count = count_unread_notifications(user.id, user.role)
-        return stats, recent_transactions, recent_activity, unread_count
+        notification_system = get_admin_notification_system_status()
+        return stats, recent_transactions, recent_activity, unread_count, notification_system
 
-    stats, recent_transactions, recent_activity, unread_count = run_with_db_retry(
+    stats, recent_transactions, recent_activity, unread_count, notification_system = run_with_db_retry(
         _load_overview,
         operation="admin_overview",
         max_attempts=2,
@@ -52,6 +55,7 @@ def admin_overview():
             "recent_transactions": recent_transactions,
             "recent_activity": recent_activity,
             "unread_notifications_count": unread_count,
+            "notification_system": notification_system,
             "stage4_features_enabled": schema.stage4_ready,
             "schema_readiness": schema.to_dict(),
         },
@@ -245,12 +249,40 @@ def admin_update_fraud_alert(alert_id: int):
     )
 
 
+@admin_bp.get("/login-history")
+@roles_required("admin")
+def admin_login_history():
+    """Return paginated, filtered Google OAuth login/logout/session events."""
+    search = request.args.get("q", "")
+    event_type = request.args.get("event_type", "")
+    date_from = request.args.get("date_from", "")
+    date_to = request.args.get("date_to", "")
+    page = request.args.get("page", 1, type=int) or 1
+    per_page = request.args.get("per_page", 15, type=int) or 15
+
+    data = run_with_db_retry(
+        lambda: list_login_history_paginated(
+            search=search,
+            event_type=event_type,
+            date_from=date_from,
+            date_to=date_to,
+            page=page,
+            per_page=per_page,
+        ),
+        operation="admin_login_history",
+        max_attempts=2,
+    )
+    return success_response(data=data, status=200)
+
+
 @admin_bp.get("/transactions")
 @roles_required("admin")
 def admin_transactions():
     """Return paginated, filtered system transactions from PostgreSQL."""
     search = request.args.get("q", "")
     raw_status = (request.args.get("status") or "").strip().lower()
+    customer_id = request.args.get("customer_id", type=int)
+    merchant_id = request.args.get("merchant_id", type=int)
     date_from = request.args.get("date_from", "")
     date_to = request.args.get("date_to", "")
     status_filter_map = {
@@ -267,6 +299,8 @@ def admin_transactions():
     per_page = request.args.get("per_page", 15, type=int) or 15
     data = run_with_db_retry(
         lambda: list_transactions_paginated(
+            merchant_id=merchant_id,
+            customer_id=customer_id,
             statuses=statuses,
             search=search,
             date_from=date_from,

@@ -22,6 +22,7 @@ export function AdminOverview() {
   const { user } = useAuth();
   const [stats, setStats] = useState(null);
   const [recentTransactions, setRecentTransactions] = useState([]);
+  const [recentActivity, setRecentActivity] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -44,6 +45,9 @@ export function AdminOverview() {
       setStats(data.stats);
       setRecentTransactions(
         Array.isArray(data.recent_transactions) ? data.recent_transactions : []
+      );
+      setRecentActivity(
+        Array.isArray(data.recent_activity) ? data.recent_activity : []
       );
       markDashboardRendered('admin', { dashboardApiMs });
     } catch (err) {
@@ -285,13 +289,21 @@ export function AdminOverview() {
               </dd>
             </div>
             {stats?.transactions_by_status && (
-              <div className="flex justify-between py-1.5 border-b border-[#E8E8EF]">
-                <dt className="text-[#697386]">Pending / Completed</dt>
-                <dd className="font-semibold text-[#172033]">
-                  {stats.transactions_by_status.pending ?? 0} /{' '}
-                  {stats.transactions_by_status.completed ?? 0}
-                </dd>
-              </div>
+              <>
+                <div className="flex justify-between py-1.5 border-b border-[#E8E8EF]">
+                  <dt className="text-[#697386]">Pending / Cancelled</dt>
+                  <dd className="font-semibold text-[#172033]">
+                    {stats.transactions_by_status.pending ?? 0} /{' '}
+                    {stats.transactions_by_status.cancelled ?? 0}
+                  </dd>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-[#E8E8EF]">
+                  <dt className="text-[#697386]">Completed (Simulated)</dt>
+                  <dd className="font-semibold text-[#159B72]">
+                    {stats.transactions_by_status.completed ?? 0}
+                  </dd>
+                </div>
+              </>
             )}
             <div className="flex justify-between py-1.5">
               <dt className="text-[#697386]">Audit Log Events</dt>
@@ -300,6 +312,23 @@ export function AdminOverview() {
               </dd>
             </div>
           </dl>
+          {recentActivity.length > 0 && (
+            <div className="pt-2 border-t border-[#E8E8EF] space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[#697386]">
+                Recent Activity
+              </h4>
+              <ul className="space-y-1.5 text-xs">
+                {recentActivity.slice(0, 4).map((evt) => (
+                  <li key={evt.id} className="flex items-center justify-between gap-2 text-[#172033]">
+                    <span className="font-mono truncate">{evt.action}</span>
+                    <span className="text-[#697386] shrink-0">
+                      {evt.created_at ? new Date(evt.created_at).toLocaleTimeString() : '—'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="pt-2 flex flex-wrap gap-3 text-xs font-semibold">
             <Link to="/admin/audit-logs" className="text-[#5F259F] hover:underline inline-flex items-center gap-1">
               <FileSearch className="w-3.5 h-3.5" />

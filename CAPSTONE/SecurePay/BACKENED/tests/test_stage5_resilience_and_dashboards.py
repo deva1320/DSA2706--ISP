@@ -219,4 +219,27 @@ def test_three_role_dashboards_compute_accurate_server_breakdowns_and_ownership(
     # Merchant cannot access Customer or Admin routes (403)
     assert merch.get("/api/customer/dashboard").status_code == 403
     assert merch.get("/api/admin/transactions").status_code == 403
+    assert cust.get("/api/admin/login-history").status_code == 403
+
+    # Admin Overview includes notification system status cleanly
+    assert a_dash["notification_system"]["schema_ready"] is True
+    assert a_dash["notification_system"]["status"] == "operational"
+    assert a_dash["notification_system"]["delivered_outbox"] >= 2
+
+    # Admin Login History lists sanitized Google OAuth events without secrets
+    lh_res = admin.get("/api/admin/login-history?event_type=login_success")
+    assert lh_res.status_code == 200
+    lh_data = lh_res.get_json()["data"]
+    assert lh_data["total"] >= 3
+    assert all(item["event_type"] == "login_success" for item in lh_data["items"])
+    assert all("session_token" not in item for item in lh_data["items"])
+
+    # Admin Transactions supports customer_id filtering
+    tx_by_cust = admin.get("/api/admin/transactions?customer_id=2")
+    assert tx_by_cust.status_code == 200
+    assert tx_by_cust.get_json()["data"]["total"] == 1
+
+    # Customer Payments supports status=expired and status=verified filters
+    assert cust.get("/api/customer/payments?status=completed").get_json()["data"]["total"] == 1
+    assert cust.get("/api/customer/payments?status=expired").get_json()["data"]["total"] == 0
 

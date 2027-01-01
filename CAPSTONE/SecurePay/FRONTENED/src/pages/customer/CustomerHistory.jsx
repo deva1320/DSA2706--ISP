@@ -27,8 +27,12 @@ const CUSTOMER_STATUS_BADGE = {
     classes: 'bg-amber-50 text-amber-800 border-amber-200',
   },
   verified: {
-    label: 'Verified (Simulated)',
-    classes: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    label: 'QR Verified (Awaiting)',
+    classes: 'bg-[#F3EAFE] text-[#5F259F] border-[#7B3FC6]/30',
+  },
+  expired: {
+    label: 'Expired',
+    classes: 'bg-slate-100 text-slate-600 border-slate-200',
   },
 };
 
@@ -180,7 +184,9 @@ export function CustomerHistory() {
           >
             <option value="">All Outcomes</option>
             <option value="completed">Completed (Simulated)</option>
+            <option value="verified">QR Verified (Awaiting)</option>
             <option value="cancelled">Cancelled</option>
+            <option value="expired">Expired</option>
           </select>
         </div>
         <div>
@@ -282,7 +288,12 @@ export function CustomerHistory() {
                     item.completed_at ||
                     item.cancelled_at ||
                     item.verified_at ||
+                    item.expires_at ||
                     item.created_at;
+                  const canHide =
+                    item.status === 'completed' ||
+                    item.status === 'cancelled' ||
+                    item.status === 'verified';
                   return (
                     <tr key={item.id}>
                       <td className="px-5 py-3.5">
@@ -313,18 +324,22 @@ export function CustomerHistory() {
                         {timestamp ? new Date(timestamp).toLocaleString() : '—'}
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        <button
-                          type="button"
-                          disabled={hidingId === item.id}
-                          onClick={() => handleHideFromMyHistory(item.id)}
-                          title="Hides from your personal view without deleting official records"
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                        >
-                          <EyeOff className="w-3.5 h-3.5" />
-                          <span>
-                            {hidingId === item.id ? 'Hiding...' : 'Hide from My History'}
-                          </span>
-                        </button>
+                        {canHide ? (
+                          <button
+                            type="button"
+                            disabled={hidingId === item.id}
+                            onClick={() => handleHideFromMyHistory(item.id)}
+                            title="Hides from your personal view without deleting official records"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>
+                              {hidingId === item.id ? 'Hiding...' : 'Hide from My History'}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
                       </td>
                     </tr>
                   );

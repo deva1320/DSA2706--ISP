@@ -1,6 +1,7 @@
 import {
   Activity,
   FileSearch,
+  History,
   LayoutDashboard,
   QrCode,
   Receipt,
@@ -97,6 +98,12 @@ export const ROLE_NAVIGATION = {
       label: 'Audit Logs',
       to: '/admin/audit-logs',
       icon: FileSearch,
+    },
+    {
+      id: 'admin-login-history',
+      label: 'Login History',
+      to: '/admin/login-history',
+      icon: History,
     },
     {
       id: 'admin-transactions',

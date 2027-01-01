@@ -305,6 +305,8 @@ export async function updateAdminFraudAlert(alertId, { status, note }) {
 export async function fetchAdminTransactions({
   q = '',
   status = '',
+  customerId = '',
+  merchantId = '',
   dateFrom = '',
   dateTo = '',
   page = 1,
@@ -318,10 +320,40 @@ export async function fetchAdminTransactions({
   });
   if (q.trim()) params.set('q', q.trim());
   if (status) params.set('status', status);
+  if (String(customerId).trim()) params.set('customer_id', String(customerId).trim());
+  if (String(merchantId).trim()) params.set('merchant_id', String(merchantId).trim());
   if (dateFrom) params.set('date_from', dateFrom);
   if (dateTo) params.set('date_to', dateTo);
 
   const res = await apiRequest(`/api/admin/transactions?${params.toString()}`, {
+    cacheTtlMs: DASHBOARD_CACHE_TTL_MS,
+    forceRefresh,
+    signal,
+    retryOnTransient: READ_RETRY_COUNT,
+  });
+  return res.data;
+}
+
+export async function fetchAdminLoginHistory({
+  q = '',
+  eventType = '',
+  dateFrom = '',
+  dateTo = '',
+  page = 1,
+  perPage = 15,
+  forceRefresh = false,
+  signal,
+} = {}) {
+  const params = new URLSearchParams({
+    page: String(page),
+    per_page: String(perPage),
+  });
+  if (q.trim()) params.set('q', q.trim());
+  if (eventType) params.set('event_type', eventType);
+  if (dateFrom) params.set('date_from', dateFrom);
+  if (dateTo) params.set('date_to', dateTo);
+
+  const res = await apiRequest(`/api/admin/login-history?${params.toString()}`, {
     cacheTtlMs: DASHBOARD_CACHE_TTL_MS,
     forceRefresh,
     signal,

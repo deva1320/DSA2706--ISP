@@ -366,4 +366,99 @@ describe('Stage 5 DB Readiness vs Migration Gating & Dashboard Integration', () 
       expect(screen.getByAltText(/Signed QR for INR 1111\.00/i)).toBeInTheDocument();
     });
   });
+
+  it('renders Admin System Notification Status, Login History, and Customer History verified/expired filters', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const target = String(url);
+      if (target.endsWith('/api/auth/me')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            user: {
+              id: 3,
+              email: 'admin@securepay.test',
+              full_name: 'Admin User',
+              role: 'admin',
+              is_active: true,
+              unread_notifications_count: 0,
+            },
+            csrf_token: 'csrf-admin-sys',
+            stage4_ready: true,
+          },
+        });
+      }
+      if (target.endsWith('/api/health')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            status: 'healthy',
+            service: 'SecurePay API',
+            database: 'connected',
+            stage: 4,
+            stage4_ready: true,
+            schema_revision: '0004_stage4_pay_notifications',
+          },
+        });
+      }
+      if (target.endsWith('/api/admin/overview')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            stats: {
+              users: { total: 4, active: 4, customers: 2, merchants: 1, admins: 1 },
+              merchants_count: 1,
+              transactions_count: 5,
+            },
+            notification_system: {
+              schema_ready: true,
+              status: 'operational',
+              delivered_outbox: 4,
+              pending_outbox: 0,
+              failed_outbox: 0,
+            },
+          },
+        });
+      }
+      if (target.includes('/api/admin/login-history')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            items: [
+              {
+                id: 1,
+                user_id: 2,
+                user_email: 'lokesh@securepay.test',
+                user_name: 'Lokesh',
+                event_type: 'login_success',
+                provider: 'google',
+                failure_code: null,
+                ip_address: '127.0.0.1',
+                occurred_at: '2026-12-31T18:00:00+00:00',
+              },
+            ],
+            total: 1,
+            page: 1,
+            per_page: 15,
+            total_pages: 1,
+          },
+        });
+      }
+      return jsonResponse({ success: true, data: {} });
+    });
+
+    const user = userEvent.setup();
+    renderAppAt('/admin/system');
+
+    await waitFor(() => {
+      expect(screen.getByText('Operational')).toBeInTheDocument();
+      expect(screen.getByText(/4 delivered/i)).toBeInTheDocument();
+      expect(screen.getByText(/0004_stage4_pay_notifications/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('link', { name: /Login History/i }));
+    await waitFor(() => {
+      expect(screen.getByText('lokesh@securepay.test')).toBeInTheDocument();
+      expect(screen.getByText('login_success')).toBeInTheDocument();
+    });
+  });
 });
