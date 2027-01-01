@@ -19,12 +19,22 @@ GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 _DEFAULT_JWKS_TTL_SECONDS = 3600
 _MIN_JWKS_TTL_SECONDS = 300
 _MAX_JWKS_TTL_SECONDS = 86400
-_HTTP_TIMEOUT = (3.05, 7.0)
-_JWKS_LOCK_TIMEOUT_SECONDS = 8.0
+_HTTP_TIMEOUT = (3.0, 5.0)
+_JWKS_WAIT_TIMEOUT_SECONDS = 9.0
+_JWKS_REFRESH_LEASE_SECONDS = 10.0
 _MAX_AGE_RE = re.compile(r"max-age=(\d+)", re.IGNORECASE)
 
 _JWKS_CACHE: dict = {"keys": None, "expires_at": 0.0, "generation": 0}
-_JWKS_LOCK = threading.Lock()
+_JWKS_COND = threading.Condition()
+_JWKS_REFRESH_STATE: dict = {
+    "refreshing": False,
+    "owner_token": 0,
+    "next_token": 1,
+    "deadline": 0.0,
+    "cycle_id": 0,
+    "finished_cycle_id": 0,
+    "finished_error": None,
+}
 _JWT = JsonWebToken(["RS256"])
 
 # Persistent HTTP session reuses TLS connections to Google's token and JWKS endpoints.
@@ -65,11 +75,17 @@ class GoogleOIDCError(Exception):
 
 
 def clear_jwks_cache() -> None:
-    """Clear cached Google JWKS keys (useful in tests or key rotation)."""
-    with _JWKS_LOCK:
+    """Clear cached Google JWKS keys and reset any active single-flight state."""
+    with _JWKS_COND:
         _JWKS_CACHE["keys"] = None
         _JWKS_CACHE["expires_at"] = 0.0
         _JWKS_CACHE["generation"] += 1
+        _JWKS_REFRESH_STATE["refreshing"] = False
+        _JWKS_REFRESH_STATE["owner_token"] = 0
+        _JWKS_REFRESH_STATE["deadline"] = 0.0
+        _JWKS_REFRESH_STATE["finished_cycle_id"] = 0
+        _JWKS_REFRESH_STATE["finished_error"] = None
+        _JWKS_COND.notify_all()
 
 
 def _parse_cache_ttl(headers) -> int:
@@ -129,51 +145,124 @@ def _set_jwks_metrics(
     lock_wait_ms: float = 0.0,
     fetch_ms: float = 0.0,
     import_ms: float = 0.0,
+    generation: int = 0,
 ) -> None:
     _OIDC_METRICS_LOCAL.jwks_cache_hit = cache_hit
     _OIDC_METRICS_LOCAL.jwks_ms = total_ms
     _OIDC_METRICS_LOCAL.jwks_lock_wait_ms = lock_wait_ms
     _OIDC_METRICS_LOCAL.jwks_fetch_ms = fetch_ms
     _OIDC_METRICS_LOCAL.jwks_import_ms = import_ms
+    _OIDC_METRICS_LOCAL.jwks_generation = generation
 
 
-def _fetch_google_jwks(force_refresh: bool = False):
+def _fetch_google_jwks(
+    force_refresh: bool = False,
+    *,
+    min_generation: int | None = None,
+):
+    """Fetch Google's JWKS using non-blocking single-flight refresh with Condition waiters."""
     t0 = time.perf_counter()
-    now = time.monotonic()
-    if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
-        _set_jwks_metrics(
-            cache_hit=True,
-            total_ms=(time.perf_counter() - t0) * 1000.0,
-        )
-        return _JWKS_CACHE["keys"]
+    t_wait_start = t0
+    wait_deadline = time.monotonic() + _JWKS_WAIT_TIMEOUT_SECONDS
 
-    t_lock = time.perf_counter()
-    acquired = _JWKS_LOCK.acquire(timeout=_JWKS_LOCK_TIMEOUT_SECONDS)
-    lock_wait_ms = (time.perf_counter() - t_lock) * 1000.0
-    if not acquired:
-        _set_jwks_metrics(
-            cache_hit=False,
-            total_ms=(time.perf_counter() - t0) * 1000.0,
-            lock_wait_ms=lock_wait_ms,
+    owner_token = 0
+    cycle_id = 0
+    start_gen = 0
+
+    with _JWKS_COND:
+        entry_gen = _JWKS_CACHE["generation"]
+        required_gen = (
+            min_generation
+            if min_generation is not None
+            else (entry_gen + 1 if force_refresh else 0)
         )
-        raise GoogleOIDCError(
-            code="OIDC_JWKS_UNAVAILABLE",
-            message="Google signing key verification timed out. Please try again.",
-            status=503,
-            detail_code="jwks_lock_timeout",
-        )
+
+        while True:
+            now = time.monotonic()
+            cached_keys = _JWKS_CACHE["keys"]
+            if (
+                cached_keys is not None
+                and now < _JWKS_CACHE["expires_at"]
+                and _JWKS_CACHE["generation"] >= required_gen
+            ):
+                _set_jwks_metrics(
+                    cache_hit=True,
+                    total_ms=(time.perf_counter() - t0) * 1000.0,
+                    lock_wait_ms=(time.perf_counter() - t_wait_start) * 1000.0,
+                    generation=_JWKS_CACHE["generation"],
+                )
+                return cached_keys
+
+            is_active = (
+                _JWKS_REFRESH_STATE["refreshing"]
+                and now < _JWKS_REFRESH_STATE["deadline"]
+            )
+            if is_active:
+                observed_cycle = _JWKS_REFRESH_STATE["cycle_id"]
+                remaining = wait_deadline - now
+                if remaining <= 0:
+                    _set_jwks_metrics(
+                        cache_hit=False,
+                        total_ms=(time.perf_counter() - t0) * 1000.0,
+                        lock_wait_ms=(time.perf_counter() - t_wait_start) * 1000.0,
+                        generation=_JWKS_CACHE["generation"],
+                    )
+                    raise GoogleOIDCError(
+                        code="OIDC_JWKS_UNAVAILABLE",
+                        message="Timed out waiting for Google signing key refresh.",
+                        status=503,
+                        detail_code="jwks_wait_timeout",
+                    )
+
+                _JWKS_COND.wait(timeout=remaining)
+                now_after = time.monotonic()
+                refreshed_keys = _JWKS_CACHE["keys"]
+                if (
+                    refreshed_keys is not None
+                    and now_after < _JWKS_CACHE["expires_at"]
+                    and _JWKS_CACHE["generation"] >= required_gen
+                ):
+                    _set_jwks_metrics(
+                        cache_hit=True,
+                        total_ms=(time.perf_counter() - t0) * 1000.0,
+                        lock_wait_ms=(time.perf_counter() - t_wait_start) * 1000.0,
+                        generation=_JWKS_CACHE["generation"],
+                    )
+                    return refreshed_keys
+
+                if (
+                    _JWKS_REFRESH_STATE["finished_cycle_id"] == observed_cycle
+                    and _JWKS_REFRESH_STATE["finished_error"] is not None
+                ):
+                    _set_jwks_metrics(
+                        cache_hit=False,
+                        total_ms=(time.perf_counter() - t0) * 1000.0,
+                        lock_wait_ms=(time.perf_counter() - t_wait_start) * 1000.0,
+                        generation=_JWKS_CACHE["generation"],
+                    )
+                    raise _JWKS_REFRESH_STATE["finished_error"]
+                continue
+
+            # Elect this thread as the single-flight refresh owner; release _JWKS_COND before I/O.
+            owner_token = _JWKS_REFRESH_STATE["next_token"]
+            _JWKS_REFRESH_STATE["next_token"] = owner_token + 1
+            cycle_id = _JWKS_REFRESH_STATE["cycle_id"] + 1
+            _JWKS_REFRESH_STATE["cycle_id"] = cycle_id
+            _JWKS_REFRESH_STATE["refreshing"] = True
+            _JWKS_REFRESH_STATE["owner_token"] = owner_token
+            _JWKS_REFRESH_STATE["deadline"] = now + _JWKS_REFRESH_LEASE_SECONDS
+            _JWKS_REFRESH_STATE["finished_error"] = None
+            start_gen = _JWKS_CACHE["generation"]
+            lock_wait_ms = (time.perf_counter() - t_wait_start) * 1000.0
+            break
+
+    fetch_ms = 0.0
+    import_ms = 0.0
+    key_set = None
+    ttl = _DEFAULT_JWKS_TTL_SECONDS
+    refresh_err: GoogleOIDCError | None = None
 
     try:
-        now = time.monotonic()
-        if not force_refresh and _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
-            _set_jwks_metrics(
-                cache_hit=True,
-                total_ms=(time.perf_counter() - t0) * 1000.0,
-                lock_wait_ms=lock_wait_ms,
-            )
-            return _JWKS_CACHE["keys"]
-        start_gen = _JWKS_CACHE["generation"]
-
         t_fetch = time.perf_counter()
         try:
             resp = http_session.get(GOOGLE_JWKS_URL, timeout=_HTTP_TIMEOUT)
@@ -181,18 +270,13 @@ def _fetch_google_jwks(force_refresh: bool = False):
             jwks_data = resp.json()
         except (requests.RequestException, ValueError) as exc:
             fetch_ms = (time.perf_counter() - t_fetch) * 1000.0
-            _set_jwks_metrics(
-                cache_hit=False,
-                total_ms=(time.perf_counter() - t0) * 1000.0,
-                lock_wait_ms=lock_wait_ms,
-                fetch_ms=fetch_ms,
-            )
-            raise GoogleOIDCError(
+            refresh_err = GoogleOIDCError(
                 code="OIDC_JWKS_UNAVAILABLE",
                 message="Unable to verify Google signing keys.",
                 status=503,
-                detail_code=type(exc).__name__,
-            ) from exc
+                detail_code=f"jwks_fetch_{type(exc).__name__}",
+            )
+            raise refresh_err from exc
         fetch_ms = (time.perf_counter() - t_fetch) * 1000.0
 
         t_import = time.perf_counter()
@@ -200,44 +284,66 @@ def _fetch_google_jwks(force_refresh: bool = False):
             key_set = JsonWebKey.import_key_set(jwks_data)
         except Exception as exc:
             import_ms = (time.perf_counter() - t_import) * 1000.0
-            _set_jwks_metrics(
-                cache_hit=False,
-                total_ms=(time.perf_counter() - t0) * 1000.0,
-                lock_wait_ms=lock_wait_ms,
-                fetch_ms=fetch_ms,
-                import_ms=import_ms,
-            )
-            raise GoogleOIDCError(
+            refresh_err = GoogleOIDCError(
                 code="OIDC_JWKS_UNAVAILABLE",
                 message="Unable to load Google signing keys.",
                 status=503,
-                detail_code=f"import_{type(exc).__name__}",
-            ) from exc
+                detail_code=f"jwks_import_{type(exc).__name__}",
+            )
+            raise refresh_err from exc
         import_ms = (time.perf_counter() - t_import) * 1000.0
-
         ttl = _parse_cache_ttl(getattr(resp, "headers", None))
-        if _JWKS_CACHE["generation"] == start_gen:
-            _JWKS_CACHE["keys"] = key_set
-            _JWKS_CACHE["expires_at"] = now + ttl
+    except GoogleOIDCError:
+        raise
+    except Exception as exc:
+        refresh_err = GoogleOIDCError(
+            code="OIDC_JWKS_UNAVAILABLE",
+            message="Unable to verify Google signing keys.",
+            status=503,
+            detail_code=f"jwks_unexpected_{type(exc).__name__}",
+        )
+        raise refresh_err from exc
+    finally:
+        with _JWKS_COND:
+            if _JWKS_REFRESH_STATE["owner_token"] == owner_token:
+                if (
+                    refresh_err is None
+                    and key_set is not None
+                    and _JWKS_CACHE["generation"] == start_gen
+                ):
+                    _JWKS_CACHE["keys"] = key_set
+                    _JWKS_CACHE["expires_at"] = time.monotonic() + ttl
+                    _JWKS_CACHE["generation"] = start_gen + 1
+                    _JWKS_REFRESH_STATE["finished_cycle_id"] = cycle_id
+                    _JWKS_REFRESH_STATE["finished_error"] = None
+                elif refresh_err is not None:
+                    _JWKS_REFRESH_STATE["finished_cycle_id"] = cycle_id
+                    _JWKS_REFRESH_STATE["finished_error"] = refresh_err
+                _JWKS_REFRESH_STATE["refreshing"] = False
+                _JWKS_REFRESH_STATE["owner_token"] = 0
+                _JWKS_REFRESH_STATE["deadline"] = 0.0
+                _JWKS_COND.notify_all()
+            published_gen = _JWKS_CACHE["generation"]
         _set_jwks_metrics(
             cache_hit=False,
             total_ms=(time.perf_counter() - t0) * 1000.0,
             lock_wait_ms=lock_wait_ms,
             fetch_ms=fetch_ms,
             import_ms=import_ms,
+            generation=published_gen,
         )
-        return key_set
-    finally:
-        _JWKS_LOCK.release()
+
+    return key_set
 
 
 def warm_jwks_async() -> None:
     """Warm Google's JWKS cache in a background daemon thread without blocking startup."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
-    now = time.monotonic()
-    if _JWKS_CACHE["keys"] and now < _JWKS_CACHE["expires_at"]:
-        return
+    with _JWKS_COND:
+        now = time.monotonic()
+        if _JWKS_CACHE["keys"] is not None and now < _JWKS_CACHE["expires_at"]:
+            return
 
     def _worker() -> None:
         try:
@@ -342,6 +448,7 @@ def verify_google_id_token(
     }
 
     key_set = _fetch_google_jwks()
+    initial_gen = int(getattr(_OIDC_METRICS_LOCAL, "jwks_generation", 0))
     t_jwt = time.perf_counter()
     try:
         claims = _JWT.decode(
@@ -352,11 +459,14 @@ def verify_google_id_token(
         )
         claims.validate()
         _OIDC_METRICS_LOCAL.jwt_decode_ms = (time.perf_counter() - t_jwt) * 1000.0
-    except JoseError as exc:
+    except (JoseError, ValueError) as exc:
         _OIDC_METRICS_LOCAL.jwks_retry = True
-        # Retry once with refreshed JWKS in case Google rotated keys.
+        # Perform at most one controlled refresh in case Google rotated keys (Authlib raises ValueError on unknown kid).
         try:
-            key_set = _fetch_google_jwks(force_refresh=True)
+            key_set = _fetch_google_jwks(
+                force_refresh=True,
+                min_generation=initial_gen + 1,
+            )
             t_jwt_retry = time.perf_counter()
             claims = _JWT.decode(
                 id_token,
@@ -368,7 +478,7 @@ def verify_google_id_token(
             _OIDC_METRICS_LOCAL.jwt_decode_ms = (
                 (time.perf_counter() - t_jwt_retry) * 1000.0
             )
-        except JoseError as retry_exc:
+        except (JoseError, ValueError) as retry_exc:
             _OIDC_METRICS_LOCAL.jwt_decode_ms = (time.perf_counter() - t_jwt) * 1000.0
             raise GoogleOIDCError(
                 code="INVALID_ID_TOKEN",
