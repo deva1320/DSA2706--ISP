@@ -220,7 +220,26 @@ export function CustomerOverview() {
               <tbody className="divide-y divide-[#E8E8EF]">
                 {recentPayments.map((tx) => {
                   const dateVal = tx.completed_at || tx.cancelled_at || tx.verified_at || tx.created_at;
-                  const isCancelled = tx.status === 'cancelled';
+                  const statusMeta =
+                    tx.status === 'cancelled'
+                      ? {
+                          label: 'Cancelled',
+                          classes: 'bg-slate-100 text-slate-700 border-slate-300',
+                        }
+                      : tx.status === 'verified'
+                      ? {
+                          label: 'QR Verified (Awaiting)',
+                          classes: 'bg-[#F3EAFE] text-[#5F259F] border-[#7B3FC6]/30',
+                        }
+                      : tx.status === 'expired'
+                      ? {
+                          label: 'Expired',
+                          classes: 'bg-slate-100 text-slate-600 border-slate-200',
+                        }
+                      : {
+                          label: 'Completed (Simulated)',
+                          classes: 'bg-[#159B72]/10 text-[#159B72] border-[#159B72]/25',
+                        };
                   return (
                     <tr key={tx.id} className="hover:bg-[#F7F7FA]/70">
                       <td className="px-6 py-3.5">
@@ -236,14 +255,10 @@ export function CustomerOverview() {
                       </td>
                       <td className="px-6 py-3.5">
                         <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                            isCancelled
-                              ? 'bg-slate-100 text-slate-700 border-slate-300'
-                              : 'bg-[#159B72]/10 text-[#159B72] border-[#159B72]/25'
-                          }`}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.classes}`}
                         >
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>{isCancelled ? 'Cancelled' : 'Completed (Simulated)'}</span>
+                          <span>{statusMeta.label}</span>
                         </span>
                       </td>
                       <td className="px-6 py-3.5 text-xs text-[#697386]">

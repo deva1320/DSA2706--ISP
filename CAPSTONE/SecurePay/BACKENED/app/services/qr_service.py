@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from flask import current_app
-from sqlalchemy import insert, update
+from sqlalchemy import insert, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
@@ -474,6 +474,10 @@ def _atomic_transition_verified_tx(
                 Transaction.status == "verified",
                 Transaction.customer_id == customer_id,
                 Transaction.expires_at >= now,
+                or_(
+                    Transaction.challenge_expires_at.is_(None),
+                    Transaction.challenge_expires_at >= now,
+                ),
             )
             .values(**values)
         )
@@ -503,6 +507,7 @@ def _atomic_transition_verified_tx(
             tx.status != "verified"
             or tx.customer_id != customer_id
             or (tx.expires_at is not None and now > tx.expires_at)
+            or (tx.challenge_expires_at is not None and now > tx.challenge_expires_at)
         ):
             raise IntegrityError(
                 "UPDATE transactions",

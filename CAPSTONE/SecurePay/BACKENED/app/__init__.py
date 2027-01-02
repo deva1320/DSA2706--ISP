@@ -72,6 +72,16 @@ def create_app(config_name: str | None = None) -> Flask:
     app.register_blueprint(admin_bp)
     app.register_blueprint(notifications_bp)
 
+    @app.after_request
+    def _apply_security_headers(response):
+        """Attach baseline defensive HTTP security headers to backend responses."""
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
     @app.teardown_request
     def _cleanup_request_session(exception=None):
         """Ensure failed/aborted transactions are rolled back and scoped sessions removed."""

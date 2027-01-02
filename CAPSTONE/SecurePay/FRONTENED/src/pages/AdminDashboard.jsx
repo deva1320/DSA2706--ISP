@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { PageSkeleton } from '../components/ui/Skeleton';
 
@@ -23,6 +23,7 @@ export function AdminDashboard() {
           <Route path="login-history" element={<AdminLoginHistory />} />
           <Route path="transactions" element={<AdminTransactions />} />
           <Route path="system" element={<AdminSystemOverview />} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
       </Suspense>
     </DashboardLayout>

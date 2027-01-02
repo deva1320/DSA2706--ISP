@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { PageSkeleton } from '../components/ui/Skeleton';
 
@@ -17,6 +17,7 @@ export function CustomerDashboard() {
           <Route path="scan" element={<CustomerScanQR />} />
           <Route path="history" element={<CustomerHistory />} />
           <Route path="profile" element={<CustomerProfile />} />
+          <Route path="*" element={<Navigate to="/customer" replace />} />
         </Routes>
       </Suspense>
     </DashboardLayout>

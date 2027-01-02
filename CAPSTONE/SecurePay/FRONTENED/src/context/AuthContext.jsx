@@ -5,6 +5,7 @@ import {
   invalidateApiCache,
   resetConnectionStatus,
   subscribeConnectionStatus,
+  subscribeUnauthorized,
 } from '../services/api';
 import { AuthStatusToast } from '../components/ui/AuthStatusToast';
 import { markAuthMeCompleted } from '../utils/loginPerf';
@@ -62,6 +63,16 @@ export function AuthProvider({ children }) {
       } else if (issue) {
         setConnectionIssue(issue);
       }
+    });
+  }, []);
+
+  useEffect(() => {
+    return subscribeUnauthorized(() => {
+      if (!userRef.current) return;
+      lastUserIdentityRef.current = null;
+      setConnectionIssue(null);
+      setUser(null);
+      setError('Your SecurePay session expired. Please sign in again.');
     });
   }, []);
 

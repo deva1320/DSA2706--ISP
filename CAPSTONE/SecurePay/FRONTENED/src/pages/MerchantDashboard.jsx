@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { PageSkeleton } from '../components/ui/Skeleton';
 
@@ -38,6 +38,7 @@ export function MerchantDashboard() {
             }
           />
           <Route path="profile" element={<MerchantProfile />} />
+          <Route path="*" element={<Navigate to="/merchant" replace />} />
         </Routes>
       </Suspense>
     </DashboardLayout>

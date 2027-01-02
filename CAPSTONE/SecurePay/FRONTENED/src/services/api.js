@@ -61,6 +61,7 @@ let csrfTokenCache = null;
 const inFlightGets = new Map();
 const readCache = new Map();
 const connectionListeners = new Set();
+const unauthorizedListeners = new Set();
 let currentConnectionSnapshot = { state: 'connected', issue: null };
 
 function emitConnectionState(nextSnapshot) {
@@ -78,6 +79,21 @@ export function subscribeConnectionStatus(listener) {
   connectionListeners.add(listener);
   listener(currentConnectionSnapshot);
   return () => connectionListeners.delete(listener);
+}
+
+export function subscribeUnauthorized(listener) {
+  unauthorizedListeners.add(listener);
+  return () => unauthorizedListeners.delete(listener);
+}
+
+function emitUnauthorized(detail) {
+  for (const listener of unauthorizedListeners) {
+    try {
+      listener(detail);
+    } catch {
+      // Ignore subscriber errors.
+    }
+  }
 }
 
 export function resetConnectionStatus() {
@@ -244,6 +260,15 @@ async function executeFetch(path, options, method) {
     const errInfo = payload?.error || {};
     if (response.status === 401) {
       readCache.clear();
+      csrfTokenCache = null;
+      inFlightGets.clear();
+      if (!String(path || '').startsWith('/api/auth/')) {
+        emitUnauthorized({
+          status: 401,
+          code: errInfo.code || 'UNAUTHENTICATED',
+          message: errInfo.message || 'Your session has expired. Please sign in again.',
+        });
+      }
     }
     throw new ApiError(
       errInfo.message || `Request failed with status ${response.status}`,
