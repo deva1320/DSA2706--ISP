@@ -39,6 +39,7 @@ export function AdminAuditLogs() {
     total_pages: 1,
   });
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('');
   const [actorId, setActorId] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -49,13 +50,24 @@ export function AdminAuditLogs() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!search) {
+      setDebouncedSearch('');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(
     async ({ forceRefresh = false, signal } = {}) => {
       setLoading(true);
       setError('');
       try {
         const res = await fetchAdminAuditLogs({
-          q: search,
+          q: debouncedSearch,
           action: actionFilter,
           userId: actorId,
           dateFrom,
@@ -81,7 +93,7 @@ export function AdminAuditLogs() {
         setLoading(false);
       }
     },
-    [search, actionFilter, actorId, dateFrom, dateTo, page]
+    [debouncedSearch, actionFilter, actorId, dateFrom, dateTo, page]
   );
 
   useEffect(() => {
@@ -92,6 +104,7 @@ export function AdminAuditLogs() {
 
   function handleClearFilters() {
     setSearch('');
+    setDebouncedSearch('');
     setActionFilter('');
     setActorId('');
     setDateFrom('');
@@ -119,7 +132,7 @@ export function AdminAuditLogs() {
     <div className="space-y-6">
       <PageHeader
         title="Audit Logs"
-        description="Append-only PostgreSQL audit trail preserving security events, role changes, and payment actions."
+        description="Security audit trail preserving role changes, QR activity, and payment actions."
         badge={`${data.total} Events`}
         action={
           <button

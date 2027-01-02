@@ -9,14 +9,13 @@ import {
   LogOut,
   Menu,
   QrCode,
-  ShieldCheck,
   WifiOff,
   X,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { ROLE_NAVIGATION } from '../components/RoleNavConfig';
 import { FeedbackBanner } from '../components/ui/FeedbackBanner';
-import { formatRoleLabel } from '../components/ui/StatusBadge';
+import { formatShortRoleLabel, RoleBadge } from '../components/ui/StatusBadge';
 import { prefetchRoleChunks, prefetchRouteChunk } from '../routes/routePrefetch';
 import {
   fetchNotifications,
@@ -24,7 +23,7 @@ import {
   markNotificationRead,
 } from '../services/dashboardService';
 
-function DashboardLayoutComponent({ title, subtitle, children }) {
+function DashboardLayoutComponent({ title, children }) {
   const {
     user,
     logout,
@@ -46,16 +45,19 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const topMenusRef = useRef(null);
 
+  const userId = user?.id ?? null;
+  const userRole = user?.role ?? null;
+
   useEffect(() => {
     setUnreadCount(Number(user?.unread_notifications_count || 0));
-    if (!user) {
+    if (!userId) {
       setNotifications([]);
       setNotificationsOpen(false);
     }
-  }, [user]);
+  }, [userId, user?.unread_notifications_count]);
 
   const loadNotifications = useCallback(async ({ forceRefresh = true } = {}) => {
-    if (!user) return;
+    if (!userId) return;
     setNotificationsLoading(true);
     setNotificationsError('');
     try {
@@ -70,10 +72,10 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
     } finally {
       setNotificationsLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
-    if (!user) return undefined;
+    if (!userId) return undefined;
     const handleNotifEvent = () => {
       loadNotifications({ forceRefresh: true });
     };
@@ -87,7 +89,7 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
       window.removeEventListener('securepay:notifications-updated', handleNotifEvent);
       window.clearInterval(intervalId);
     };
-  }, [user, loadNotifications]);
+  }, [userId, loadNotifications]);
 
   async function handleToggleNotifications() {
     const nextOpen = !notificationsOpen;
@@ -123,7 +125,7 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
     }
   }
 
-  const navItems = useMemo(() => ROLE_NAVIGATION[user?.role] || [], [user?.role]);
+  const navItems = useMemo(() => ROLE_NAVIGATION[userRole] || [], [userRole]);
   const initials = useMemo(
     () =>
       (user?.full_name || user?.email || 'SP')
@@ -136,8 +138,8 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
   );
 
   useEffect(() => {
-    return prefetchRoleChunks(user?.role);
-  }, [user?.role]);
+    return prefetchRoleChunks(userRole);
+  }, [userRole]);
 
   useEffect(() => {
     if (!notificationsOpen && !userMenuOpen) return undefined;
@@ -172,9 +174,9 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
   }, [loggingOut, logout]);
 
   const renderSidebarContent = (showCloseButton = false) => (
-    <div className="flex flex-col h-full bg-[#111827] text-slate-200 select-none">
+    <div className="flex flex-col h-full bg-[#111827] text-slate-200 select-none overflow-hidden">
       {/* Brand header */}
-      <div className="flex items-center justify-between px-5 h-16 border-b border-[#1F2937]">
+      <div className="flex items-center justify-between px-5 h-16 shrink-0 border-b border-[#1F2937]">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-lg bg-[#5F259F] flex items-center justify-center shadow-sm">
             <QrCode className="w-5 h-5 text-white" />
@@ -184,7 +186,7 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
               SecurePay
             </span>
             <span className="text-[11px] text-slate-400 uppercase tracking-wider font-medium">
-              QR Verification
+              QR Payments
             </span>
           </div>
         </div>
@@ -201,17 +203,20 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
       </div>
 
       {/* Role indicator */}
-      <div className="px-4 pt-5 pb-2">
+      <div className="px-4 pt-4 pb-1.5 shrink-0">
         <div className="px-3 py-2 rounded-lg bg-[#1F2937] border border-[#374151]/60 flex items-center justify-between gap-2">
           <span className="text-xs text-slate-400 font-medium">Role</span>
           <span className="text-xs font-semibold text-white bg-[#5F259F]/30 border border-[#7B3FC6]/50 px-2.5 py-0.5 rounded-full truncate">
-            {formatRoleLabel(user?.role)}
+            {formatShortRoleLabel(user?.role)}
           </span>
         </div>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto" aria-label="Primary">
+      <nav
+        className="flex-1 px-3 py-2 space-y-1 overflow-y-auto lg:overflow-y-visible"
+        aria-label="Primary"
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           return (
@@ -224,7 +229,7 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
               onPointerDown={() => prefetchRouteChunk(item.to)}
               onClick={() => setSidebarOpen(false)}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5F259F] ${
+                `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5F259F] ${
                   isActive
                     ? 'bg-[#5F259F] text-white shadow-sm'
                     : 'text-slate-300 hover:bg-[#1F2937] hover:text-white'
@@ -238,12 +243,8 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
         })}
       </nav>
 
-      {/* Bottom status & sign out */}
-      <div className="p-4 border-t border-[#1F2937] space-y-3">
-        <div className="flex items-center gap-2 text-xs text-slate-400 px-2">
-          <ShieldCheck className="w-4 h-4 text-[#159B72] shrink-0" />
-          <span>Google OIDC &amp; RBAC Active</span>
-        </div>
+      {/* Bottom sign out */}
+      <div className="p-3.5 shrink-0 border-t border-[#1F2937]">
         <button
           type="button"
           onClick={handleLogout}
@@ -262,9 +263,15 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
   );
 
   return (
-    <div className="min-h-screen bg-[#F7F7FA] flex overflow-x-hidden">
-      {/* Desktop sidebar */}
-      <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
+    <div
+      data-testid="dashboard-shell"
+      className="h-screen h-dvh overflow-hidden bg-[#F7F7FA] flex"
+    >
+      {/* Fixed desktop sidebar */}
+      <aside
+        data-testid="desktop-sidebar"
+        className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:h-full"
+      >
         {renderSidebarContent(false)}
       </aside>
 
@@ -281,10 +288,10 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
         </div>
       )}
 
-      {/* Main content area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      {/* Main viewport column: top bar fixed above scrollable content */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Top bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white border-b border-[#E8E8EF] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        <header className="shrink-0 z-20 h-16 bg-white border-b border-[#E8E8EF] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -295,56 +302,40 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-lg font-semibold text-[#172033] truncate">
-                  {title}
-                </h1>
-                <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#F3EAFE] text-[#5F259F]">
-                  ECDSA P-256
-                </span>
-              </div>
-              {subtitle && (
-                <p className="text-xs text-[#697386] truncate hidden sm:block">
-                  {subtitle}
-                </p>
-              )}
+              <h1 className="text-lg font-semibold text-[#172033] truncate">
+                {title}
+              </h1>
             </div>
           </div>
 
           <div ref={topMenusRef} className="flex items-center gap-2 sm:gap-3">
-            {/* Compact connection status indicator */}
-            <div
-              data-testid="connection-status-pill"
-              title={
-                connectionState === 'unavailable'
-                  ? connectionIssue?.message || 'Database connection unavailable'
-                  : connectionState === 'retrying'
-                  ? 'Reconnecting to database...'
-                  : 'API session reachable; check panels for data load status'
-              }
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors ${
-                connectionState === 'unavailable'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : connectionState === 'retrying'
-                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              }`}
-            >
-              {connectionState === 'retrying' ? (
-                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-              ) : connectionState === 'unavailable' ? (
-                <WifiOff className="w-3 h-3" aria-hidden="true" />
-              ) : (
-                <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
-              )}
-              <span>
-                {connectionState === 'unavailable'
-                  ? 'DB Unavailable'
-                  : connectionState === 'retrying'
-                  ? 'Reconnecting...'
-                  : 'API Connected'}
-              </span>
-            </div>
+            {/* Show compact outage indicator only when connectivity degrades */}
+            {(connectionState === 'unavailable' || connectionState === 'retrying') && (
+              <div
+                data-testid="connection-status-pill"
+                title={
+                  connectionState === 'unavailable'
+                    ? connectionIssue?.message || 'Service connection unavailable'
+                    : 'Reconnecting...'
+                }
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors ${
+                  connectionState === 'unavailable'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {connectionState === 'retrying' ? (
+                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <WifiOff className="w-3 h-3" aria-hidden="true" />
+                )}
+                <span>
+                  {connectionState === 'unavailable'
+                    ? 'Connection Unavailable'
+                    : 'Reconnecting...'}
+                </span>
+              </div>
+            )}
 
             {/* Role-scoped persistent notifications */}
             <div className="relative">
@@ -368,7 +359,7 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
                 <div
                   role="region"
                   aria-label="Notifications panel"
-                  className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-[#E8E8EF] rounded-xl shadow-lg z-30 overflow-hidden"
+                  className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] sm:w-96 bg-white border border-[#E8E8EF] rounded-xl shadow-lg z-30 overflow-hidden"
                 >
                   <div className="px-4 py-3 border-b border-[#E8E8EF] flex items-center justify-between gap-2 bg-[#F7F7FA]">
                     <div>
@@ -402,7 +393,7 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
                     ) : notifications.length === 0 ? (
                       <div className="p-4 text-xs text-[#697386]">
                         {!notificationsSchemaReady
-                          ? 'Persistent notifications activate once Stage 4 migration 0004_stage4_pay_notifications is applied.'
+                          ? 'Notifications are temporarily unavailable. Please check back shortly.'
                           : 'No notifications yet. Payment completions, cancellations, and security alerts appear here.'}
                       </div>
                     ) : (
@@ -442,7 +433,7 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
               )}
             </div>
 
-            {/* User menu */}
+            {/* Compact user avatar control */}
             <div className="relative">
               <button
                 type="button"
@@ -450,39 +441,36 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
                   setUserMenuOpen((prev) => !prev);
                   setNotificationsOpen(false);
                 }}
-                className="flex items-center gap-2.5 pl-2 pr-2.5 py-1.5 rounded-lg border border-[#E8E8EF] bg-white hover:bg-[#F7F7FA] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5F259F]"
+                className="flex items-center gap-1.5 p-1 pr-2 rounded-full border border-[#E8E8EF] bg-white hover:bg-[#F7F7FA] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5F259F]"
                 aria-label="User menu"
+                aria-expanded={userMenuOpen}
               >
                 {user?.profile_picture ? (
                   <img
                     src={user.profile_picture}
                     alt={user.full_name || 'User avatar'}
                     referrerPolicy="no-referrer"
-                    className="w-7 h-7 rounded-full object-cover"
+                    className="w-8 h-8 rounded-full object-cover"
                   />
                 ) : (
-                  <span className="w-7 h-7 rounded-full bg-[#5F259F] text-white text-xs font-semibold flex items-center justify-center">
+                  <span className="w-8 h-8 rounded-full bg-[#5F259F] text-white text-xs font-semibold flex items-center justify-center">
                     {initials}
                   </span>
                 )}
-                <span className="hidden md:block text-left">
-                  <span className="block text-xs font-semibold text-slate-800 leading-tight">
-                    {user?.full_name || user?.email}
-                  </span>
-                  <span className="block text-[11px] text-slate-500 leading-tight">
-                    {formatRoleLabel(user?.role)}
-                  </span>
-                </span>
-                <ChevronDown className="w-4 h-4 text-slate-400" />
+                <ChevronDown className="w-4 h-4 text-slate-500" />
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-lg py-2 z-30">
-                  <div className="px-4 py-2 border-b border-slate-100">
-                    <p className="text-sm font-semibold text-slate-900 truncate">
+                <div
+                  role="menu"
+                  aria-label="Account menu"
+                  className="absolute right-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-2 z-30"
+                >
+                  <div className="px-4 py-2.5 border-b border-slate-100 space-y-1">
+                    <p className="text-sm font-semibold text-[#172033] truncate">
                       {user?.full_name || 'SecurePay User'}
                     </p>
-                    <p className="text-xs text-slate-500 truncate">{user?.email}</p>
+                    <RoleBadge role={user?.role} compact />
                   </div>
                   <button
                     type="button"
@@ -503,19 +491,24 @@ function DashboardLayoutComponent({ title, subtitle, children }) {
           </div>
         </header>
 
-        {/* Page body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
-          {connectionIssue && (
-            <div className="mb-4">
-              <FeedbackBanner
-                type="error"
-                message={connectionIssue.message}
-                onRetry={() => refreshSession()}
-                retrying={authLoading}
-              />
-            </div>
-          )}
-          {children}
+        {/* Scrollable main content area only */}
+        <main
+          data-testid="dashboard-main-scroll"
+          className="flex-1 overflow-y-auto overflow-x-hidden"
+        >
+          <div className="p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
+            {connectionIssue && (
+              <div className="mb-4">
+                <FeedbackBanner
+                  type="error"
+                  message={connectionIssue.message}
+                  onRetry={() => refreshSession()}
+                  retrying={authLoading}
+                />
+              </div>
+            )}
+            {children}
+          </div>
         </main>
       </div>
     </div>

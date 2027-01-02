@@ -138,7 +138,7 @@ describe('SecurePay Google-Only Authentication & Routing', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: /Welcome, Kamasani Lokesh Reddy/i })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /^Kamasani Lokesh Reddy$/i })).toBeInTheDocument();
       },
       { timeout: 4000 }
     );
@@ -185,7 +185,7 @@ describe('SecurePay Google-Only Authentication & Routing', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: /Admin Overview/i })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /^Kathi Rakesh$/i })).toBeInTheDocument();
       },
       { timeout: 4000 }
     );
@@ -238,7 +238,7 @@ describe('SecurePay Google-Only Authentication & Routing', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: /Merchant Overview/i })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /^Voluvoju Deva Chary$/i })).toBeInTheDocument();
       },
       { timeout: 4000 }
     );
@@ -329,7 +329,7 @@ describe('SecurePay Google-Only Authentication & Routing', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Welcome, Kamasani Lokesh Reddy/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Kamasani Lokesh Reddy$/i })).toBeInTheDocument();
     });
     expect(screen.getByTestId('auth-status-checkmark')).toBeInTheDocument();
   });
@@ -492,7 +492,7 @@ describe('SecurePay Google-Only Authentication & Routing', () => {
     await user.click(screen.getByRole('button', { name: /Retry Connection/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Admin Overview/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Kathi Rakesh$/i })).toBeInTheDocument();
     });
   });
 
@@ -583,12 +583,12 @@ describe('SecurePay Google-Only Authentication & Routing', () => {
     renderAppAt('/admin');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Admin Overview/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Kathi Rakesh$/i })).toBeInTheDocument();
     });
     await waitFor(() => {
       expect(screen.getByText('4')).toBeInTheDocument();
     });
-    expect(screen.getByTestId('connection-status-pill')).toHaveTextContent(/Connected/i);
+    expect(screen.queryByTestId('connection-status-pill')).not.toBeInTheDocument();
   });
 
   it('renders public Home page with security overview and navigates to redesigned Login screen', async () => {

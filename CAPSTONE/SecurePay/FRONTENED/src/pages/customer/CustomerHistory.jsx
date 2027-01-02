@@ -45,6 +45,7 @@ export function CustomerHistory() {
     total_pages: 1,
   });
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -55,13 +56,24 @@ export function CustomerHistory() {
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!search) {
+      setDebouncedSearch('');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(
     async ({ forceRefresh = false, signal } = {}) => {
       setLoading(true);
       setError('');
       try {
         const res = await fetchCustomerPayments({
-          q: search,
+          q: debouncedSearch,
           status: statusFilter,
           dateFrom,
           dateTo,
@@ -86,7 +98,7 @@ export function CustomerHistory() {
         setLoading(false);
       }
     },
-    [search, statusFilter, dateFrom, dateTo, page]
+    [debouncedSearch, statusFilter, dateFrom, dateTo, page]
   );
 
   useEffect(() => {
@@ -97,6 +109,7 @@ export function CustomerHistory() {
 
   function handleClearFilters() {
     setSearch('');
+    setDebouncedSearch('');
     setStatusFilter('');
     setDateFrom('');
     setDateTo('');
@@ -127,7 +140,7 @@ export function CustomerHistory() {
     <div className="space-y-6">
       <PageHeader
         title="Payment History"
-        description="Immutable simulated payment completions and cancellations linked to your account."
+        description="Simulated payment completions and cancellations linked to your account."
         badge={`${data.total} Records`}
         action={
           <button
@@ -273,7 +286,6 @@ export function CustomerHistory() {
                   <th className="px-5 py-3 font-semibold">Request ID</th>
                   <th className="px-5 py-3 font-semibold">Amount</th>
                   <th className="px-5 py-3 font-semibold">Status</th>
-                  <th className="px-5 py-3 font-semibold">Key ID</th>
                   <th className="px-5 py-3 font-semibold">Timestamp</th>
                   <th className="px-5 py-3 font-semibold text-right">View Control</th>
                 </tr>
@@ -316,9 +328,6 @@ export function CustomerHistory() {
                         >
                           {badge.label}
                         </span>
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                        {item.key_id || '—'}
                       </td>
                       <td className="px-5 py-3.5 text-slate-500 text-xs">
                         {timestamp ? new Date(timestamp).toLocaleString() : '—'}

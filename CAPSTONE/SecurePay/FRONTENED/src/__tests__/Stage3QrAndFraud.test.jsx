@@ -244,7 +244,7 @@ describe('Stage 3 Core Security UIs & Navigation Performance', () => {
     // Navigate via sidebar to Overview — no extra /api/auth/me request should fire
     await user.click(screen.getByRole('link', { name: /^Overview$/i }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Admin Overview/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Kathi Rakesh$/i })).toBeInTheDocument();
     });
 
     const meCalls = fetchSpy.mock.calls.filter(([url]) =>

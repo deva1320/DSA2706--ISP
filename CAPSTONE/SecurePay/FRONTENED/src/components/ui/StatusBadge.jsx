@@ -11,7 +11,20 @@ export function formatRoleLabel(role) {
   }
 }
 
-export function RoleBadge({ role }) {
+export function formatShortRoleLabel(role) {
+  switch (role) {
+    case 'customer':
+      return 'Customer';
+    case 'merchant':
+      return 'Merchant';
+    case 'admin':
+      return 'Admin';
+    default:
+      return role || 'Unknown';
+  }
+}
+
+export function RoleBadge({ role, compact = false }) {
   const styles = {
     customer: 'bg-[#F7F7FA] text-[#172033] border-[#E8E8EF]',
     merchant: 'bg-[#F3EAFE] text-[#5F259F] border-[#7B3FC6]/30',
@@ -20,11 +33,11 @@ export function RoleBadge({ role }) {
 
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-        styles[role] || styles.customer
-      }`}
+      className={`inline-flex items-center rounded-full font-semibold border ${
+        compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-0.5 text-xs'
+      } ${styles[role] || styles.customer}`}
     >
-      {formatRoleLabel(role)}
+      {compact ? formatShortRoleLabel(role) : formatRoleLabel(role)}
     </span>
   );
 }

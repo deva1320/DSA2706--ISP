@@ -126,7 +126,7 @@ describe('CustomerScanQR Verification Result States', () => {
     expect(screen.getByRole('button', { name: /^Pay$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Cancel$/i })).toBeInTheDocument();
     expect(screen.getByText(/no real money, bank, or UPI transfer will occur/i)).toBeInTheDocument();
-    expect(screen.getByText('sp-ecdsa-p256-v1')).toBeInTheDocument();
+    expect(screen.queryByText('sp-ecdsa-p256-v1')).not.toBeInTheDocument();
 
     // 2. Invalid signature
     await user.click(screen.getByRole('button', { name: /Scan Another QR/i }));

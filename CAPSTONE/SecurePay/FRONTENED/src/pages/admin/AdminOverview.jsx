@@ -16,7 +16,7 @@ import { markDashboardRendered } from '../../utils/loginPerf';
 import { StatCard } from '../../components/ui/StatCard';
 import { FeedbackBanner } from '../../components/ui/FeedbackBanner';
 import { StatGridSkeleton } from '../../components/ui/Skeleton';
-import { AccountStatusBadge, RoleBadge } from '../../components/ui/StatusBadge';
+import { RoleBadge } from '../../components/ui/StatusBadge';
 
 export function AdminOverview() {
   const { user } = useAuth();
@@ -83,22 +83,11 @@ export function AdminOverview() {
             </div>
           )}
           <div className="min-w-0 space-y-1">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3EAFE] text-[#5F259F]">
-              Welcome to SecurePay Admin
-            </span>
-            <h2 className="text-xl sm:text-2xl font-bold text-[#172033] tracking-tight truncate">
-              Admin Overview
-            </h2>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#697386]">
-              <span>{user?.full_name || 'Administrator'}</span>
-              {user?.email && (
-                <>
-                  <span>·</span>
-                  <span className="truncate">{user.email}</span>
-                </>
-              )}
-              <RoleBadge role={user?.role || 'admin'} />
-              <AccountStatusBadge isActive={user?.is_active !== false} />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#172033] tracking-tight truncate">
+                {user?.full_name || 'Administrator'}
+              </h2>
+              <RoleBadge role={user?.role || 'admin'} compact />
             </div>
           </div>
         </div>
@@ -195,8 +184,8 @@ export function AdminOverview() {
               </h3>
               <p className="text-xs text-[#697386] mt-0.5">
                 {stats
-                  ? `${stats.transactions_count ?? 0} QR transaction record(s) stored in Neon PostgreSQL.`
-                  : 'System-wide transaction ledger in Neon PostgreSQL.'}
+                  ? `${stats.transactions_count ?? 0} QR transaction record(s) recorded.`
+                  : 'Recent QR payment and verification activity.'}
               </p>
             </div>
             <Link
@@ -272,7 +261,7 @@ export function AdminOverview() {
           <div className="flex items-center gap-2.5">
             <Activity className="w-5 h-5 text-[#159B72]" />
             <h3 className="text-base font-semibold text-[#172033]">
-              Governance &amp; Telemetry
+              Platform Summary
             </h3>
           </div>
           <dl className="space-y-2.5 text-sm">

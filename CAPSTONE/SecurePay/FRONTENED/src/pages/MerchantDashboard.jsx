@@ -10,10 +10,7 @@ const MerchantProfile = lazy(() => import('./merchant/MerchantProfile'));
 
 export function MerchantDashboard() {
   return (
-    <DashboardLayout
-      title="Merchant Dashboard"
-      subtitle="Signed QR payment request and merchant management workspace"
-    >
+    <DashboardLayout title="Merchant Dashboard">
       <Suspense fallback={<PageSkeleton />}>
         <Routes>
           <Route index element={<MerchantOverview />} />

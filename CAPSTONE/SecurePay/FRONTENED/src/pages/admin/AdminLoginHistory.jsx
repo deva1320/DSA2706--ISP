@@ -29,6 +29,7 @@ export function AdminLoginHistory() {
     total_pages: 1,
   });
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [eventFilter, setEventFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -37,13 +38,24 @@ export function AdminLoginHistory() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!search) {
+      setDebouncedSearch('');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(
     async ({ forceRefresh = false, signal } = {}) => {
       setLoading(true);
       setError('');
       try {
         const res = await fetchAdminLoginHistory({
-          q: search,
+          q: debouncedSearch,
           eventType: eventFilter,
           dateFrom,
           dateTo,
@@ -68,7 +80,7 @@ export function AdminLoginHistory() {
         setLoading(false);
       }
     },
-    [search, eventFilter, dateFrom, dateTo, page]
+    [debouncedSearch, eventFilter, dateFrom, dateTo, page]
   );
 
   useEffect(() => {
@@ -79,6 +91,7 @@ export function AdminLoginHistory() {
 
   function handleClearFilters() {
     setSearch('');
+    setDebouncedSearch('');
     setEventFilter('');
     setDateFrom('');
     setDateTo('');
@@ -91,7 +104,7 @@ export function AdminLoginHistory() {
     <div className="space-y-6">
       <PageHeader
         title="Login History"
-        description="Sanitized Google OIDC sign-in, logout, and session revocation events across SecurePay."
+        description="Account sign-in, logout, and session revocation events across SecurePay."
         badge={`${data.total} Events`}
         action={
           <button

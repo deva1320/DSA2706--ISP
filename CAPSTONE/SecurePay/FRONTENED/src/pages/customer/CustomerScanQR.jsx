@@ -116,7 +116,7 @@ const RESULT_STYLES = {
     container: 'border-amber-200 bg-amber-50 text-amber-950',
     icon: AlertCircle,
     iconColor: 'text-amber-600',
-    title: 'Stage 4 migration required',
+    title: 'Payment confirmation unavailable',
   },
   UNAVAILABLE: {
     container: 'border-slate-300 bg-slate-100 text-slate-900',
@@ -612,8 +612,7 @@ export function CustomerScanQR() {
     <div className="space-y-6">
       <PageHeader
         title="Scan & Verify QR"
-        description="Scan a merchant QR code, upload a QR image, or open a SecurePay scan link. Confirm or cancel simulated payments after cryptographic verification."
-        badge="M2 & M3 Active"
+        description="Scan a merchant QR code, upload a QR image, or open a payment link to review and confirm your simulated payment."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -746,7 +745,7 @@ export function CustomerScanQR() {
                     : 'Choose a QR image file (PNG or JPEG)'}
                 </span>
                 <span className="text-xs text-slate-500 mt-1 max-w-xs">
-                  Supports both signed SecurePay deep-link QRs and raw JSON QRs. Decoded locally and verified by the backend.
+                  Upload a PNG or JPEG image of a SecurePay payment QR code to verify and review.
                 </span>
                 <input
                   id="qr-image-upload"
@@ -767,11 +766,11 @@ export function CustomerScanQR() {
               <Loader2 className="w-8 h-8 animate-spin text-[#5F259F]" />
               <p className="text-sm font-semibold text-[#172033]">
                 {scanSource === 'deep_link'
-                  ? 'Deep-link QR captured — verifying ECDSA signature...'
-                  : 'Verifying ECDSA signature & request integrity...'}
+                  ? 'Payment link captured — verifying QR...'
+                  : 'Verifying payment QR code...'}
               </p>
               <p className="text-xs text-slate-500">
-                Checking merchant status, payload integrity, expiry, and replay state in PostgreSQL.
+                Checking merchant details, expiry, and single-use validity.
               </p>
             </div>
           ) : result && styleCfg ? (
@@ -830,12 +829,6 @@ export function CustomerScanQR() {
                     <dt className="text-slate-500">Request / Tx ID</dt>
                     <dd className="font-mono break-all text-right">{tx.request_id}</dd>
                   </div>
-                  {tx.key_id && (
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-slate-500">Key ID</dt>
-                      <dd className="font-mono text-right">{tx.key_id}</dd>
-                    </div>
-                  )}
                   {result.kind === 'AWAITING_CONFIRMATION' && tx.expires_at && (
                     <div className="flex justify-between gap-3">
                       <dt className="text-slate-500">QR Expires At</dt>
@@ -948,7 +941,7 @@ export function CustomerScanQR() {
                 Awaiting QR Code
               </h3>
               <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                Scan or upload a merchant payment QR code (or open a SecurePay scan link) to verify its ECDSA signature and review before confirming simulated payment.
+                Scan or upload a merchant payment QR code to verify the details before confirming your simulated payment.
               </p>
             </div>
           )}

@@ -60,7 +60,7 @@ export function MerchantProfile() {
     <div className="space-y-6">
       <PageHeader
         title="Merchant Profile"
-        description="Manage your authenticated business display name and inspect cryptographic signing status."
+        description="Manage your business display name and account details."
       />
 
       <div className="max-w-2xl space-y-4">
@@ -160,27 +160,13 @@ export function MerchantProfile() {
           <div className="flex justify-between py-2 border-b border-[#E8E8EF]">
             <dt className="text-[#697386]">Application Role</dt>
             <dd>
-              <RoleBadge role={user?.role} />
-            </dd>
-          </div>
-          <div className="flex justify-between py-2 border-b border-[#E8E8EF]">
-            <dt className="text-[#697386]">Account Status</dt>
-            <dd>
-              <AccountStatusBadge isActive={user?.is_active !== false} />
-            </dd>
-          </div>
-          <div className="flex justify-between py-2 border-b border-[#E8E8EF]">
-            <dt className="text-[#697386]">Signing Architecture</dt>
-            <dd className="text-[#172033] font-medium">
-              Platform-Managed ECDSA P-256 (SHA-256)
+              <RoleBadge role={user?.role} compact />
             </dd>
           </div>
           <div className="flex justify-between py-2">
-            <dt className="text-[#697386]">Per-Merchant Override Key</dt>
-            <dd className="text-[#697386] text-xs">
-              {merchant?.has_merchant_public_key
-                ? 'Configured'
-                : 'Not required (uses platform registry)'}
+            <dt className="text-[#697386]">Account Status</dt>
+            <dd>
+              <AccountStatusBadge isActive={user?.is_active !== false} />
             </dd>
           </div>
         </dl>

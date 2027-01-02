@@ -184,8 +184,7 @@ export function MerchantGenerateQR() {
     <div className="space-y-6">
       <PageHeader
         title="Generate Payment QR"
-        description="Create an ECDSA P-256 signed, time-limited payment QR request for your merchant store."
-        badge="M1 ECDSA Signed"
+        description="Create a time-limited payment QR request for your store."
       />
 
       {!qrEnabled && (
@@ -356,10 +355,7 @@ export function MerchantGenerateQR() {
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  ECDSA Signed
-                </span>
-                <span className="font-mono text-[11px] text-slate-500">
-                  {generated.key_id}
+                  QR Ready
                 </span>
               </div>
 
@@ -425,7 +421,7 @@ export function MerchantGenerateQR() {
                     <p className="flex items-start gap-1.5 text-[11px] text-slate-600 leading-relaxed">
                       <Info className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
                       <span>
-                        Deep links targeting localhost open cleanly in browsers on this machine; scanning from an external phone requires configuring a reachable HTTPS/LAN dev origin and matching backend CORS/OAuth settings.
+                        Links targeting localhost open on this device only. Use your public HTTPS URL when scanning from another phone.
                       </span>
                     </p>
                   )}
@@ -480,10 +476,10 @@ export function MerchantGenerateQR() {
                 <ShieldCheck className="w-10 h-10 text-[#5F259F]" />
               </div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Ready to Sign Payment Request
+                Ready to Create Payment Request
               </h3>
               <p className="text-xs text-slate-500 mt-1.5 max-w-xs">
-                Enter an amount and expiry window to generate a tamper-evident ECDSA P-256 QR code with a single-use cryptographic nonce.
+                Enter an amount and expiry window to generate a tamper-evident, single-use payment QR code.
               </p>
             </div>
           )}

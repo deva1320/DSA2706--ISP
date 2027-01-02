@@ -252,11 +252,11 @@ export function Login({ onRedirect }) {
           <div className="mt-6 pt-5 border-t border-[#E8E8EF] space-y-2">
             <div className="flex items-center gap-2 text-xs text-[#697386]">
               <ShieldCheck className="w-4 h-4 text-[#5F259F] shrink-0" />
-              <span>Google OpenID Connect with PKCE &amp; server-side sessions</span>
+              <span>Verified sign-in with your Google account</span>
             </div>
             <div className="flex items-center gap-2 text-xs text-[#697386]">
               <Lock className="w-3.5 h-3.5 text-[#7B3FC6] shrink-0" />
-              <span>Backend-enforced role routing on Neon PostgreSQL</span>
+              <span>Protected Customer, Merchant, and Admin workspaces</span>
             </div>
             {slowWakeNotice && (
               <div

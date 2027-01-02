@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
+  Ban,
   CheckCircle2,
   Receipt,
   ScanLine,
-  ShieldCheck,
   UserCircle2,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
@@ -16,7 +16,7 @@ import { StatCard } from '../../components/ui/StatCard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { FeedbackBanner } from '../../components/ui/FeedbackBanner';
 import { StatGridSkeleton } from '../../components/ui/Skeleton';
-import { AccountStatusBadge, RoleBadge } from '../../components/ui/StatusBadge';
+import { RoleBadge } from '../../components/ui/StatusBadge';
 
 export function CustomerOverview() {
   const { user } = useAuth();
@@ -63,22 +63,8 @@ export function CustomerOverview() {
     ? readiness
       ? Boolean(readiness.verification_available) && stage4Ready
       : Boolean(dashboard.qr_verification_enabled)
-    : false;
-  const activeKeyId = readiness?.active_key_id;
-  const verificationStatusValue = !dashboard
-    ? 'Unavailable'
-    : !stage4Ready
-    ? 'Migration 0004 Pending'
-    : verificationReady
-    ? 'ECDSA Active'
-    : 'Key Pending';
-  const verificationStatusCaption = !dashboard
-    ? 'Unable to load verification readiness'
-    : !stage4Ready
-    ? 'Two-step verification unlocks after migration 0004'
-    : verificationReady
-    ? `${activeKeyId ? `${activeKeyId} · ` : ''}${readiness?.curve || 'secp256r1'} · Replay shield`
-    : readiness?.reason || 'Verification public key pending on server';
+    : true;
+  const displayName = account?.full_name || 'Customer';
 
   return (
     <div className="space-y-6">
@@ -98,17 +84,11 @@ export function CustomerOverview() {
             </div>
           )}
           <div className="min-w-0 space-y-1">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3EAFE] text-[#5F259F]">
-              Welcome to SecurePay
-            </span>
-            <h2 className="text-xl sm:text-2xl font-bold text-[#172033] tracking-tight truncate">
-              Welcome, {account?.full_name || 'Customer'}
-            </h2>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#697386]">
-              <span className="truncate">{account?.email}</span>
-              <span>·</span>
-              <RoleBadge role={account?.role || 'customer'} />
-              <AccountStatusBadge isActive={account?.is_active !== false} />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#172033] tracking-tight truncate">
+                {displayName}
+              </h2>
+              <RoleBadge role={account?.role || 'customer'} compact />
             </div>
           </div>
         </div>
@@ -132,47 +112,75 @@ export function CustomerOverview() {
 
       <FeedbackBanner
         type="error"
-        message={error}
-        onDismiss={() => setError('')}
-        onRetry={() => load({ forceRefresh: true })}
+        message={
+          error ||
+          (dashboard && !verificationReady
+            ? !stage4Ready
+              ? 'Payment confirmation is temporarily unavailable. Please check back shortly.'
+              : readiness?.reason ||
+                'QR payment verification is temporarily unavailable. Please contact an administrator.'
+            : '')
+        }
+        onDismiss={error ? () => setError('') : undefined}
+        onRetry={error ? () => load({ forceRefresh: true }) : undefined}
         retrying={loading}
       />
 
       {/* Four Summary Cards */}
       {loading && !dashboard ? (
         <StatGridSkeleton count={4} />
+      ) : !dashboard ? (
+        <section
+          aria-label="Customer overview unavailable"
+          className="bg-white border border-[#DC3545]/30 rounded-2xl shadow-card p-6 text-center space-y-3"
+        >
+          <p className="text-sm font-semibold text-[#172033]">
+            Account Summary Unavailable
+          </p>
+          <p className="text-xs text-[#697386] max-w-md mx-auto">
+            Unable to load your payment summary right now.
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => load({ forceRefresh: true })}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#5F259F] hover:bg-[#6D31B5] active:bg-[#4B168C] text-white text-xs font-medium px-4 py-2 transition-colors disabled:opacity-60"
+          >
+            {loading ? 'Retrying...' : 'Retry Loading Summary'}
+          </button>
+        </section>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             icon={ScanLine}
             label="Total QR Scans"
             value={stats.total_scans_count ?? stats.verified_payments_count}
-            caption="Recorded customer verifications"
+            caption="Recorded QR verifications"
             accent="purple"
           />
           <StatCard
             icon={Receipt}
-            label="Verified Payments"
+            label="Completed Payments"
             value={stats.completed_payments_count ?? stats.verified_payments_count}
             caption={
               stats.completed_amount_total !== undefined
                 ? `Simulated total: INR ${stats.completed_amount_total}`
-                : 'Real verified transactions'
+                : 'Completed simulated payments'
             }
             accent="emerald"
           />
           <StatCard
-            icon={ShieldCheck}
-            label="Failed Verifications"
-            value={verificationStatusValue}
-            caption={verificationStatusCaption}
+            icon={Ban}
+            label="Cancelled Requests"
+            value={stats.cancelled_payments_count ?? 0}
+            caption="Cancelled before confirmation"
             accent="amber"
           />
           <StatCard
             icon={Activity}
             label="Recent Activity"
             value={stats.login_count}
-            caption={`${recentPayments.length} recent verification(s)`}
+            caption={`${recentPayments.length} recent payment(s)`}
             accent="slate"
           />
         </div>
@@ -260,7 +268,7 @@ export function CustomerOverview() {
             <EmptyState
               icon={Receipt}
               title="No simulated payments yet"
-              description="Scan or upload a merchant payment QR code to verify its ECDSA signature and record a simulated payment."
+              description="Scan or upload a merchant payment QR code to verify details and record a simulated payment."
               action={
                 <Link
                   to="/customer/scan"

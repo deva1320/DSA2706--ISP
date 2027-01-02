@@ -387,7 +387,7 @@ export function AdminFraudAlerts() {
       <ConfirmDialog
         open={Boolean(pendingAction)}
         title="Update Fraud Alert Status"
-        description="This action records your administrative review decision in PostgreSQL audit logs."
+        description="This action records your administrative review decision in the audit log."
         confirmLabel="Confirm Status Update"
         loading={updating}
         onConfirm={handleConfirmUpdate}

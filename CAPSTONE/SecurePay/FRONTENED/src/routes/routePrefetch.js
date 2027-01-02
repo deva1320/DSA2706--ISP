@@ -26,8 +26,8 @@ export function prefetchRouteChunk(path) {
 
 const ROLE_PREFETCH_PATHS = {
   customer: ['/customer', '/customer/scan', '/customer/history', '/customer/profile'],
-  merchant: ['/merchant', '/merchant/generate-qr', '/merchant/requests', '/merchant/profile'],
-  admin: ['/admin', '/admin/users', '/admin/fraud-alerts', '/admin/audit-logs', '/admin/transactions'],
+  merchant: ['/merchant', '/merchant/generate-qr', '/merchant/requests', '/merchant/transactions', '/merchant/profile'],
+  admin: ['/admin', '/admin/users', '/admin/fraud-alerts', '/admin/audit-logs', '/admin/login-history', '/admin/transactions', '/admin/system'],
 };
 
 export function prefetchRoleChunks(role) {

@@ -429,7 +429,7 @@ export function AdminUsersRoles() {
       <ConfirmDialog
         open={Boolean(pendingChange)}
         title="Confirm Role Change"
-        description="This action updates backend authorization in Neon PostgreSQL, records an audit log entry, and revokes active sessions for this user."
+        description="This action updates the user's role, records an audit log entry, and revokes active sessions for this user."
         confirmLabel="Confirm Role Change"
         loading={submitting}
         onConfirm={handleConfirmRoleChange}

@@ -31,7 +31,7 @@ const FEATURE_SHORTCUTS = [
   {
     id: 'signed-qr',
     label: 'Signed QR Generation',
-    keywords: 'sign generate merchant ecdsa p256 nonce',
+    keywords: 'sign generate merchant qr request single use',
     targetId: 'how-it-works',
   },
   {
@@ -43,13 +43,13 @@ const FEATURE_SHORTCUTS = [
   {
     id: 'replay-shield',
     label: 'Replay Attack Protection',
-    keywords: 'replay duplicate nonce unique postgresql fraud alert',
+    keywords: 'replay duplicate single use fraud alert protection',
     targetId: 'features',
   },
   {
     id: 'faq',
     label: 'Frequently Asked Questions',
-    keywords: 'faq simulated payment bank upi google oauth',
+    keywords: 'faq simulated payment bank upi google sign in',
     targetId: 'faq',
   },
 ];
@@ -57,15 +57,15 @@ const FEATURE_SHORTCUTS = [
 const FAQ_ITEMS = [
   {
     q: 'Does SecurePay transfer real money or connect to UPI / bank accounts?',
-    a: 'No. SecurePay is a cryptographic QR payment verification system demonstrating ECDSA P-256 signing, authoritative verification, and PostgreSQL replay protection. All verified transactions represent simulated payment verifications only.',
+    a: 'No. SecurePay is a cryptographic QR payment verification system demonstrating signed QR generation, server verification, and replay protection. All verified transactions represent simulated payment verifications only.',
   },
   {
     q: 'How does SecurePay detect QR tampering or forged payment codes?',
-    a: 'Every QR request is serialized as canonical JSON and signed server-side using ECDSA NIST P-256 (secp256r1) + SHA-256. Altering the amount, currency, merchant code, request ID, expiry, or nonce invalidates the signature immediately.',
+    a: 'Every QR payment request is cryptographically signed on the server. Altering the amount, currency, merchant identity, request reference, or expiry invalidates the signature immediately.',
   },
   {
     q: 'What prevents someone from scanning the same QR code twice?',
-    a: 'Each signed QR embeds a single-use cryptographic nonce persisted with a PostgreSQL unique constraint in used_nonces. Once verified, any sequential or concurrent reuse triggers a replay rejection and logs a fraud alert.',
+    a: 'Each QR code carries a single-use security token enforced atomically by the server. Once used or cancelled, any duplicate scan attempt is blocked and logged for security review.',
   },
 ];
 
@@ -287,7 +287,7 @@ export function Home() {
                   </span>
                   <div>
                     <p className="text-xs font-semibold">Cryptographic Shield</p>
-                    <p className="text-[11px] text-[#F3EAFE]/80 font-mono">sp-ecdsa-p256-v1</p>
+                    <p className="text-[11px] text-[#F3EAFE]/80">Tamper-Evident QR</p>
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#159B72] text-white">
@@ -306,19 +306,19 @@ export function Home() {
                       Simulated Request
                     </p>
                     <p className="text-2xl font-bold text-[#172033]">INR 250.00</p>
-                    <p className="text-xs font-mono text-[#5F259F] truncate">
-                      alg: ECDSA-SHA256
+                    <p className="text-xs text-[#5F259F] truncate font-medium">
+                      Digitally Signed Request
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-3 border-t border-[#E8E8EF] text-xs">
-                  <span className="font-mono text-[#697386]">Curve: secp256r1</span>
-                  <span className="font-semibold text-[#159B72]">Nonce Consumed</span>
+                  <span className="text-[#697386]">Single-Use QR</span>
+                  <span className="font-semibold text-[#159B72]">Protection Active</span>
                 </div>
               </div>
 
               <p className="text-xs text-[#F3EAFE]/90 leading-relaxed">
-                Signed QR requests are verified authoritatively against PostgreSQL and never settle real bank or UPI funds.
+                Signed QR requests are verified authoritatively on the server and never settle real bank or UPI funds.
               </p>
             </div>
 
@@ -326,7 +326,7 @@ export function Home() {
             <div className="lg:col-span-7 p-7 sm:p-10 flex flex-col justify-center space-y-6">
               <div className="inline-flex items-center gap-2 self-start rounded-full bg-[#F3EAFE] border border-[#7B3FC6]/25 px-3.5 py-1 text-xs font-semibold text-[#5F259F]">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>ECDSA P-256 · Google OIDC · Replay Protection</span>
+                <span>Cryptographic Verification · Replay Protection</span>
               </div>
 
               <div>
@@ -335,7 +335,7 @@ export function Home() {
                   <span className="text-[#5F259F]">Verified with Confidence.</span>
                 </h1>
                 <p className="text-sm sm:text-base text-[#697386] mt-3 leading-relaxed">
-                  Issue tamper-evident payment QR requests signed on the server, verify cryptographic integrity across every scan, and prevent duplicate replay consumption atomically in Neon PostgreSQL.
+                  Issue tamper-evident payment QR requests signed on the server, verify cryptographic integrity across every scan, and prevent duplicate reuse atomically.
                 </p>
               </div>
 
@@ -351,7 +351,7 @@ export function Home() {
                     1. Signed QR Generation
                   </span>
                   <span className="block text-[11px] text-[#697386] mt-0.5">
-                    ECDSA P-256 requests
+                    Tamper-evident requests
                   </span>
                 </button>
 
@@ -379,7 +379,7 @@ export function Home() {
                     3. Replay Attack Protection
                   </span>
                   <span className="block text-[11px] text-[#697386] mt-0.5">
-                    Atomic single-use nonce
+                    Single-use QR shield
                   </span>
                 </button>
               </div>
@@ -425,7 +425,7 @@ export function Home() {
               </div>
               <h3 className="text-lg font-bold text-[#172033]">Generate a Signed QR</h3>
               <p className="text-sm text-[#697386] leading-relaxed">
-                Merchants create requests bound to amount, INR currency, expiry window, key ID, and a cryptographic nonce signed server-side.
+                Merchants create requests bound to amount, INR currency, expiry window, and a unique single-use security token signed on the server.
               </p>
             </article>
 
@@ -435,7 +435,7 @@ export function Home() {
               </div>
               <h3 className="text-lg font-bold text-[#172033]">Scan and Verify</h3>
               <p className="text-sm text-[#697386] leading-relaxed">
-                Customers scan with camera or image upload. Flask verifies the ECDSA signature, merchant identity, stored amount, and expiry.
+                Customers scan with camera or image upload. The server verifies the digital signature, merchant identity, stored amount, and expiry.
               </p>
             </article>
 
@@ -445,7 +445,7 @@ export function Home() {
               </div>
               <h3 className="text-lg font-bold text-[#172033]">Replay Attack Protection</h3>
               <p className="text-sm text-[#697386] leading-relaxed">
-                Neon PostgreSQL enforces unique nonce consumption atomically, rejecting duplicate or concurrent reuse and alerting admins.
+                Atomic single-use protection rejects duplicate or concurrent QR reuse immediately and logs security alerts for review.
               </p>
             </article>
           </div>
@@ -462,16 +462,16 @@ export function Home() {
                 Security Architecture
               </h2>
               <p className="text-sm text-[#697386] leading-relaxed">
-                Canonical JSON payloads are signed with NIST P-256 (secp256r1) private keys kept exclusively on the server. Public-key lookup selects trusted keys by <code className="font-mono text-[#5F259F]">kid</code>, rejecting tampered amounts, altered merchants, unknown keys, or expired requests.
+                Every payment request is signed using private keys stored exclusively on the server, rejecting tampered amounts, altered merchants, unknown keys, or expired QR requests.
               </p>
               <ul className="space-y-2 text-xs sm:text-sm text-[#172033] pt-1">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#159B72] shrink-0" />
-                  <span>Deterministic canonical JSON + SHA-256 signature verification</span>
+                  <span>Authoritative server-side signature verification on every scan</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#159B72] shrink-0" />
-                  <span>Zero private key material ever sent to browser clients</span>
+                  <span>Zero private signing material ever sent to client devices</span>
                 </li>
               </ul>
             </div>
@@ -484,7 +484,7 @@ export function Home() {
                 Why SecurePay?
               </h2>
               <p className="text-sm text-[#697386] leading-relaxed">
-                Built around Google OpenID Connect + PKCE authentication, CSRF/Origin checks, role-isolated dashboards, immutable PostgreSQL audit trails, and real-time fraud-alert triage.
+                Built around verified Google Sign-In, role-isolated dashboards, immutable security audit trails, and real-time fraud-alert triage.
               </p>
               <ul className="space-y-2 text-xs sm:text-sm text-[#172033] pt-1">
                 <li className="flex items-center gap-2">
@@ -552,7 +552,7 @@ export function Home() {
               <span>SecurePay — Secure QR Code Payment Verification System</span>
             </div>
             <p className="text-slate-400">
-              Simulated payment verification demonstration using ECDSA P-256, Google OIDC, and Neon PostgreSQL. No real money or bank/UPI transfers occur.
+              Simulated QR payment verification platform with cryptographic signing and replay protection. No real money or bank/UPI transfers occur.
             </p>
           </div>
           <div className="flex items-center gap-5 shrink-0">

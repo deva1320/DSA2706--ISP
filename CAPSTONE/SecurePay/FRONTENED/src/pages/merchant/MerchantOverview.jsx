@@ -6,7 +6,6 @@ import {
   Clock,
   QrCode,
   Receipt,
-  ShieldCheck,
   Store,
   TimerOff,
 } from 'lucide-react';
@@ -17,7 +16,7 @@ import { StatCard } from '../../components/ui/StatCard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { FeedbackBanner } from '../../components/ui/FeedbackBanner';
 import { StatGridSkeleton } from '../../components/ui/Skeleton';
-import { AccountStatusBadge, RoleBadge } from '../../components/ui/StatusBadge';
+import { RoleBadge } from '../../components/ui/StatusBadge';
 
 const STATUS_BADGE = {
   verified: 'bg-[#5F259F]/10 text-[#5F259F] border-[#5F259F]/25',
@@ -74,18 +73,8 @@ export function MerchantOverview() {
     ? readiness
       ? Boolean(readiness.signing_available)
       : Boolean(dashboard.qr_generation_enabled)
-    : false;
-  const activeKeyId = readiness?.active_key_id || dashboard?.key_id;
-  const signingStatusValue = !dashboard
-    ? 'Unavailable'
-    : signingReady
-    ? 'P-256 Ready'
-    : 'Key Pending';
-  const signingStatusCaption = !dashboard
-    ? 'Unable to load key readiness'
-    : signingReady
-    ? `${activeKeyId ? `${activeKeyId} · ` : ''}${readiness?.curve || 'secp256r1'}`
-    : readiness?.reason || 'Server signing key pending configuration';
+    : true;
+  const displayName = account?.full_name || merchant?.merchant_name || 'Merchant';
 
   const pendingCount =
     typeof stats.pending_requests === 'number'
@@ -114,33 +103,26 @@ export function MerchantOverview() {
             <Store className="w-7 h-7" />
           </div>
           <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3EAFE] text-[#5F259F]">
-                Merchant Dashboard
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F7F7FA] border border-[#E8E8EF] text-[#172033]">
-                <ShieldCheck className="w-3 h-3 text-[#5F259F]" />
-                <span>{signingStatusValue}</span>
-              </span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#172033] tracking-tight truncate">
+                {displayName}
+              </h2>
+              <RoleBadge role={account?.role || 'merchant'} compact />
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-[#172033] tracking-tight truncate">
-              Merchant Overview
-            </h2>
-            {(merchant?.merchant_name || account?.full_name) && (
-              <p className="text-sm font-medium text-[#172033] truncate">
-                {merchant?.merchant_name || account?.full_name}
-              </p>
+            {(merchant?.merchant_name || merchant?.merchant_code) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#697386]">
+                {merchant?.merchant_name && merchant.merchant_name !== displayName && (
+                  <span className="font-medium text-[#172033] truncate">
+                    {merchant.merchant_name}
+                  </span>
+                )}
+                {merchant?.merchant_code && (
+                  <span className="font-mono font-semibold text-[#172033] bg-[#F7F7FA] px-2 py-0.5 rounded">
+                    {merchant.merchant_code}
+                  </span>
+                )}
+              </div>
             )}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#697386]">
-              <span>{account?.email}</span>
-              <span>·</span>
-              <span className="font-mono font-semibold text-[#172033] bg-[#F7F7FA] px-2 py-0.5 rounded">
-                {merchant?.merchant_code || '—'}
-              </span>
-              <RoleBadge role={account?.role || 'merchant'} />
-              <AccountStatusBadge isActive={account?.is_active !== false} />
-            </div>
-            <p className="text-xs text-[#697386] pt-0.5">{signingStatusCaption}</p>
           </div>
         </div>
 
@@ -163,22 +145,48 @@ export function MerchantOverview() {
 
       <FeedbackBanner
         type="error"
-        message={error}
-        onDismiss={() => setError('')}
-        onRetry={() => load({ forceRefresh: true })}
+        message={
+          error ||
+          (dashboard && !signingReady
+            ? readiness?.reason ||
+              'QR generation is temporarily unavailable. Please contact an administrator.'
+            : '')
+        }
+        onDismiss={error ? () => setError('') : undefined}
+        onRetry={error ? () => load({ forceRefresh: true }) : undefined}
         retrying={loading}
       />
 
       {/* Four Summary Cards */}
       {loading && !dashboard ? (
         <StatGridSkeleton count={4} />
+      ) : !dashboard ? (
+        <section
+          aria-label="Merchant overview unavailable"
+          className="bg-white border border-[#DC3545]/30 rounded-2xl shadow-card p-6 text-center space-y-3"
+        >
+          <p className="text-sm font-semibold text-[#172033]">
+            Merchant Overview Unavailable
+          </p>
+          <p className="text-xs text-[#697386] max-w-md mx-auto">
+            Unable to load your merchant metrics right now.
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => load({ forceRefresh: true })}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#5F259F] hover:bg-[#6D31B5] active:bg-[#4B168C] text-white text-xs font-medium px-4 py-2 transition-colors disabled:opacity-60"
+          >
+            {loading ? 'Retrying...' : 'Retry Loading Overview'}
+          </button>
+        </section>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             icon={QrCode}
             label="Total QR Requests"
             value={stats.total_qr_requests}
-            caption="Total database QR requests"
+            caption="All payment QR requests"
             accent="purple"
           />
           <StatCard
@@ -190,12 +198,12 @@ export function MerchantOverview() {
           />
           <StatCard
             icon={CheckCircle2}
-            label="Verified Requests"
+            label="Completed Payments"
             value={completedCount}
             caption={
               completedTotalAmount !== undefined
                 ? `Simulated total: INR ${completedTotalAmount}`
-                : 'Real verified records only'
+                : 'Confirmed simulated payments'
             }
             accent="emerald"
           />
@@ -217,7 +225,7 @@ export function MerchantOverview() {
               Recent QR Requests
             </h3>
             <p className="text-xs text-[#697386] mt-0.5">
-              Latest signed QR payment requests created by your merchant profile.
+              Latest payment QR requests created for your business.
             </p>
           </div>
           <Link
@@ -283,7 +291,7 @@ export function MerchantOverview() {
             <EmptyState
               icon={Receipt}
               title="No QR payment requests yet"
-              description="Generate a signed ECDSA QR code to create your first payment verification request."
+              description="Generate a payment QR code to create your first payment verification request."
               action={
                 <Link
                   to="/merchant/generate-qr"

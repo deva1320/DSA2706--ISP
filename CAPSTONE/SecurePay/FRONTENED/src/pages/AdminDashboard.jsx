@@ -13,10 +13,7 @@ const AdminSystemOverview = lazy(() => import('./admin/AdminSystemOverview'));
 
 export function AdminDashboard() {
   return (
-    <DashboardLayout
-      title="Admin Dashboard"
-      subtitle="Role governance, audit logs, and security monitoring"
-    >
+    <DashboardLayout title="Admin Dashboard">
       <Suspense fallback={<PageSkeleton />}>
         <Routes>
           <Route index element={<AdminOverview />} />

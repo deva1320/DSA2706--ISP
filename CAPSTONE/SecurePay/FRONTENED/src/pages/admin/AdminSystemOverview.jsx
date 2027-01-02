@@ -43,7 +43,7 @@ export function AdminSystemOverview() {
     <div className="space-y-6">
       <PageHeader
         title="System Overview"
-        description="Live backend health check and Neon PostgreSQL table counts."
+        description="Live service health, database connectivity, and platform status."
         action={
           <button
             type="button"
@@ -68,12 +68,12 @@ export function AdminSystemOverview() {
         />
         <StatCard
           icon={Database}
-          label="Neon PostgreSQL"
+          label="Database Status"
           value={health?.database === 'connected' ? 'Connected' : loading ? 'Checking...' : 'Disconnected'}
           caption={
             health?.schema_revision
-              ? `Schema: ${health.schema_revision}${health.stage4_ready ? ' · Stage 4 ready' : ' · Stage 4 pending'}`
-              : 'SSL + Psycopg 3 pool'
+              ? `Schema: ${health.schema_revision}`
+              : 'Database pool active'
           }
           accent="purple"
         />
@@ -87,12 +87,12 @@ export function AdminSystemOverview() {
                 : 'Operational'
               : loading
               ? 'Checking...'
-              : 'Migration 0004 Pending'
+              : 'Unavailable'
           }
           caption={
             notificationSystem?.schema_ready
               ? `${notificationSystem.delivered_outbox} delivered · ${notificationSystem.pending_outbox} pending · ${notificationSystem.failed_outbox} failed`
-              : 'Outbox activates after Stage 4 migration'
+              : 'Waiting for notification schema readiness'
           }
           accent={notificationSystem?.schema_ready ? 'emerald' : 'amber'}
         />
@@ -100,7 +100,7 @@ export function AdminSystemOverview() {
           icon={ShieldCheck}
           label="Registered Merchants"
           value={stats?.merchants_count ?? '—'}
-          caption={`${stats?.users?.total ?? '—'} total user accounts · ECDSA P-256`}
+          caption={`${stats?.users?.total ?? '—'} total user accounts`}
           accent="slate"
         />
       </div>

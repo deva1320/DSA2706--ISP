@@ -10,7 +10,7 @@ export function CustomerProfile() {
     <div className="space-y-6">
       <PageHeader
         title="Profile"
-        description="Your Google-verified SecurePay identity and session metadata."
+        description="Your verified SecurePay account details."
       />
 
       <section className="bg-white border border-slate-200 rounded-2xl shadow-card p-6 max-w-2xl">
@@ -39,7 +39,7 @@ export function CustomerProfile() {
           <div className="flex justify-between py-2 border-b border-slate-100">
             <dt className="text-slate-500">Application Role</dt>
             <dd>
-              <RoleBadge role={user?.role} />
+              <RoleBadge role={user?.role} compact />
             </dd>
           </div>
           <div className="flex justify-between py-2 border-b border-slate-100">
@@ -55,8 +55,8 @@ export function CustomerProfile() {
             </dd>
           </div>
           <div className="flex justify-between py-2 border-b border-slate-100">
-            <dt className="text-slate-500">Identity Provider</dt>
-            <dd className="font-medium text-slate-900">Google OpenID Connect</dd>
+            <dt className="text-slate-500">Sign-In Method</dt>
+            <dd className="font-medium text-slate-900">Google</dd>
           </div>
           <div className="flex justify-between py-2">
             <dt className="text-slate-500">Last Sign-In</dt>

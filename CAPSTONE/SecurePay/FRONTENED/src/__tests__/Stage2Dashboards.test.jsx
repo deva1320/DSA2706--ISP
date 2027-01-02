@@ -69,7 +69,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: /Welcome, Kamasani Lokesh Reddy/i })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /^Kamasani Lokesh Reddy$/i })).toBeInTheDocument();
       },
       { timeout: 4000 }
     );
@@ -143,7 +143,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByText(/^ECDSA Signed$/i)).toBeInTheDocument();
+        expect(screen.getByText(/^QR Ready$/i)).toBeInTheDocument();
       },
       { timeout: 4000 }
     );
@@ -331,11 +331,11 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByRole('heading', { name: /Admin Overview/i })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /^Kathi Rakesh$/i })).toBeInTheDocument();
       },
       { timeout: 4000 }
     );
-    expect(screen.getByText(/API Connected/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('connection-status-pill')).not.toBeInTheDocument();
 
     resolveOverview(
       jsonResponse({
@@ -423,7 +423,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
       { timeout: 4000 }
     );
     expect(screen.queryByText('Total Accounts')).not.toBeInTheDocument();
-    expect(screen.getByTestId('connection-status-pill')).toHaveTextContent(/DB Unavailable/i);
+    expect(screen.getByTestId('connection-status-pill')).toHaveTextContent(/Connection Unavailable/i);
 
     await user.click(screen.getByRole('button', { name: /Retry Loading Statistics/i }));
 
@@ -431,10 +431,10 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
       expect(screen.getByText('Total Accounts')).toBeInTheDocument();
     });
     expect(screen.getByText('0 active')).toBeInTheDocument();
-    expect(screen.getByTestId('connection-status-pill')).toHaveTextContent(/API Connected/i);
+    expect(screen.queryByTestId('connection-status-pill')).not.toBeInTheDocument();
   });
 
-  it('renders aligned ECDSA readiness across Merchant and Customer dashboards and withholds Ready when unavailable', async () => {
+  it('shows clean readiness status without technical key IDs and surfaces server warnings when unavailable', async () => {
     const sharedReadiness = {
       signing_available: true,
       verification_available: true,
@@ -474,7 +474,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
               email_verified: true,
               is_active: true,
             },
-            stats: { verified_payments_count: 1, login_count: 3 },
+            stats: { verified_payments_count: 1, cancelled_payments_count: 0, login_count: 3 },
             recent_payments: [],
             qr_verification_enabled: true,
             qr_readiness: sharedReadiness,
@@ -485,11 +485,12 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
     renderAppAt('/customer');
 
     await waitFor(() => {
-      expect(screen.getByText('ECDSA Active')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Kamasani Lokesh Reddy$/i })).toBeInTheDocument();
     });
-    expect(screen.getByText(/sp-ecdsa-p256-v1 · secp256r1/i)).toBeInTheDocument();
+    expect(screen.queryByText(/sp-ecdsa-p256-v1/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ECDSA Active/i)).not.toBeInTheDocument();
 
-    // Merchant dashboard with active_key_id present but signing_available=false must show Key Pending (never P-256 Ready)
+    // Merchant dashboard with signing_available=false must surface warning without technical jargon
     vi.restoreAllMocks();
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
@@ -542,7 +543,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
     renderAppAt('/merchant');
 
     await waitFor(() => {
-      expect(screen.getByText('Key Pending')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Merchant Owner$/i })).toBeInTheDocument();
     });
     expect(screen.queryByText('P-256 Ready')).not.toBeInTheDocument();
     expect(
@@ -550,7 +551,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows Unavailable rather than Key Pending when Customer dashboard API fails', async () => {
+  it('shows Unavailable state rather than masked zeros when Customer dashboard API fails', async () => {
     const unavailablePayload = jsonResponse(
       {
         success: false,
@@ -585,13 +586,12 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
     renderAppAt('/customer');
 
     await waitFor(() => {
-      expect(screen.getByText('Unavailable')).toBeInTheDocument();
+      expect(screen.getByText(/Account Summary Unavailable/i)).toBeInTheDocument();
     });
-    expect(screen.queryByText('Key Pending')).not.toBeInTheDocument();
-    expect(screen.queryByText('ECDSA Active')).not.toBeInTheDocument();
+    expect(screen.queryByText('Total QR Scans')).not.toBeInTheDocument();
   });
 
-  it('reconciles verified request_id, key_id, merchant_code, and amount in Merchant Requests and Customer History', async () => {
+  it('reconciles verified request_id, merchant_code, and amount in Merchant Requests and Customer History', async () => {
     const sharedTx = {
       id: 77,
       request_id: 'req-reconcile-77',
@@ -636,7 +636,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
       expect(screen.getByText('req-reconcile-77')).toBeInTheDocument();
     });
     expect(screen.getByText('MRC-DEVA-001')).toBeInTheDocument();
-    expect(screen.getByText('sp-ecdsa-p256-v1')).toBeInTheDocument();
+    expect(screen.queryByText('sp-ecdsa-p256-v1')).not.toBeInTheDocument();
     expect(screen.getByText('INR 125.75')).toBeInTheDocument();
 
     vi.restoreAllMocks();
@@ -670,7 +670,7 @@ describe('Stage 2 Role Dashboards & Admin User Conversion UI', () => {
       expect(screen.getByText('req-reconcile-77')).toBeInTheDocument();
     });
     expect(screen.getByText('MRC-DEVA-001')).toBeInTheDocument();
-    expect(screen.getByText('sp-ecdsa-p256-v1')).toBeInTheDocument();
+    expect(screen.queryByText('sp-ecdsa-p256-v1')).not.toBeInTheDocument();
     expect(screen.getByText('INR 125.75')).toBeInTheDocument();
   });
 });

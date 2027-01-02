@@ -62,6 +62,7 @@ export function MerchantRequests({
     total_pages: 1,
   });
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState(fixedStatus || '');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -74,13 +75,24 @@ export function MerchantRequests({
 
   const effectiveStatus = fixedStatus || statusFilter;
 
+  useEffect(() => {
+    if (!search) {
+      setDebouncedSearch('');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(
     async ({ forceRefresh = false, signal } = {}) => {
       setLoading(true);
       setError('');
       try {
         const res = await fetchMerchantRequests({
-          q: search,
+          q: debouncedSearch,
           status: effectiveStatus,
           dateFrom,
           dateTo,
@@ -105,7 +117,7 @@ export function MerchantRequests({
         setLoading(false);
       }
     },
-    [search, effectiveStatus, dateFrom, dateTo, page]
+    [debouncedSearch, effectiveStatus, dateFrom, dateTo, page]
   );
 
   useEffect(() => {
@@ -116,6 +128,7 @@ export function MerchantRequests({
 
   function handleClearFilters() {
     setSearch('');
+    setDebouncedSearch('');
     if (!fixedStatus) {
       setStatusFilter('');
     }
@@ -290,7 +303,7 @@ export function MerchantRequests({
           description={
             fixedStatus === 'completed' || fixedStatus === 'verified'
               ? 'Completed payments appear here once a customer scans, verifies, and confirms Pay.'
-              : 'Your merchant account currently has zero matching QR payment requests in PostgreSQL.'
+              : 'Your merchant account currently has no matching QR payment requests.'
           }
         />
       ) : (
@@ -302,7 +315,6 @@ export function MerchantRequests({
                   <th className="px-5 py-3 font-semibold">Request ID</th>
                   <th className="px-5 py-3 font-semibold">Amount</th>
                   <th className="px-5 py-3 font-semibold">Status</th>
-                  <th className="px-5 py-3 font-semibold">Key ID</th>
                   <th className="px-5 py-3 font-semibold">Outcome Time</th>
                   <th className="px-5 py-3 font-semibold">Expires</th>
                   {allowStatusFilter && (
@@ -339,9 +351,6 @@ export function MerchantRequests({
                         >
                           {statusMeta.label}
                         </span>
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                        {item.key_id || '—'}
                       </td>
                       <td className="px-5 py-3.5 text-slate-600 text-xs">
                         {outcomeTime ? new Date(outcomeTime).toLocaleString() : '—'}

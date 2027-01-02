@@ -10,10 +10,7 @@ const CustomerProfile = lazy(() => import('./customer/CustomerProfile'));
 
 export function CustomerDashboard() {
   return (
-    <DashboardLayout
-      title="Customer Dashboard"
-      subtitle="QR scanning and payment verification workspace"
-    >
+    <DashboardLayout title="Customer Dashboard">
       <Suspense fallback={<PageSkeleton />}>
         <Routes>
           <Route index element={<CustomerOverview />} />

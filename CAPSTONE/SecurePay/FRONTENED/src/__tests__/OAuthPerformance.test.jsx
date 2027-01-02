@@ -117,7 +117,7 @@ describe('OAuth Login Performance, Correlation & Prefetch Optimizations', () => 
     await waitFor(
       () => {
         expect(
-          screen.getByRole('heading', { name: /Welcome, Kamasani Lokesh Reddy/i })
+          screen.getByRole('heading', { name: /^Kamasani Lokesh Reddy$/i })
         ).toBeInTheDocument();
       },
       { timeout: 4000 }

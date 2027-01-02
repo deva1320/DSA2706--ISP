@@ -94,10 +94,10 @@ describe('Stage 5 DB Readiness vs Migration Gating & Dashboard Integration', () 
     renderAppAt(`${deepLinkUrl.pathname}${deepLinkUrl.search}`);
 
     await waitFor(() => {
-      expect(screen.getByText(/Stage 4 migration required/i)).toBeInTheDocument();
+      expect(screen.getByText(/Payment confirmation unavailable/i)).toBeInTheDocument();
     });
-    // Must NOT mislabel missing migration 0004 as PostgreSQL DB Unavailable
-    expect(screen.getByTestId('connection-status-pill')).toHaveTextContent(/API Connected/i);
+    // Normal header must not display API Connected pill or falsely claim Connection Unavailable
+    expect(screen.queryByTestId('connection-status-pill')).not.toBeInTheDocument();
   });
 
   it('displays server-computed Merchant pending, expired, and simulated amount totals accurately', async () => {
@@ -252,7 +252,7 @@ describe('Stage 5 DB Readiness vs Migration Gating & Dashboard Integration', () 
     await user.click(screen.getByRole('button', { name: /Notifications/i }));
     await waitFor(() => {
       expect(
-        screen.getByText(/Persistent notifications activate once Stage 4 migration 0004_stage4_pay_notifications is applied\./i)
+        screen.getByText(/Notifications are temporarily unavailable\. Please check back shortly\./i)
       ).toBeInTheDocument();
     });
   });
@@ -355,13 +355,13 @@ describe('Stage 5 DB Readiness vs Migration Gating & Dashboard Integration', () 
       ).toBeInTheDocument();
     });
     expect(screen.queryByAltText(/Signed QR Code/i)).not.toBeInTheDocument();
-    expect(screen.getByTestId('connection-status-pill')).toHaveTextContent(/API Connected/i);
+    expect(screen.queryByTestId('connection-status-pill')).not.toBeInTheDocument();
 
     rejectNext = false;
     await user.click(screen.getByRole('button', { name: /Generate Signed QR/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('ECDSA Signed')).toBeInTheDocument();
+      expect(screen.getByText('QR Ready')).toBeInTheDocument();
       expect(screen.getByText(/req-inr-1111/i)).toBeInTheDocument();
       expect(screen.getByAltText(/Signed QR for INR 1111\.00/i)).toBeInTheDocument();
     });

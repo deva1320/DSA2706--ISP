@@ -55,6 +55,7 @@ export function AdminTransactions() {
     total_pages: 1,
   });
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [customerIdFilter, setCustomerIdFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -65,13 +66,24 @@ export function AdminTransactions() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!search) {
+      setDebouncedSearch('');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(
     async ({ forceRefresh = false, signal } = {}) => {
       setLoading(true);
       setError('');
       try {
         const res = await fetchAdminTransactions({
-          q: search,
+          q: debouncedSearch,
           status: statusFilter,
           customerId: customerIdFilter,
           dateFrom,
@@ -97,7 +109,7 @@ export function AdminTransactions() {
         setLoading(false);
       }
     },
-    [search, statusFilter, customerIdFilter, dateFrom, dateTo, page]
+    [debouncedSearch, statusFilter, customerIdFilter, dateFrom, dateTo, page]
   );
 
   useEffect(() => {
@@ -108,6 +120,7 @@ export function AdminTransactions() {
 
   function handleClearFilters() {
     setSearch('');
+    setDebouncedSearch('');
     setStatusFilter('');
     setCustomerIdFilter('');
     setDateFrom('');
@@ -121,7 +134,7 @@ export function AdminTransactions() {
     <div className="space-y-6">
       <PageHeader
         title="Transactions & QR Ledger"
-        description="Read-only system-wide QR ledger in Neon PostgreSQL preserving financial and security evidence."
+        description="System-wide QR payment and verification ledger."
         badge={`${data.total} Records`}
         action={
           <button
@@ -285,7 +298,6 @@ export function AdminTransactions() {
                   <th className="px-5 py-3 font-semibold">Customer</th>
                   <th className="px-5 py-3 font-semibold">Amount</th>
                   <th className="px-5 py-3 font-semibold">Status</th>
-                  <th className="px-5 py-3 font-semibold">Key ID</th>
                   <th className="px-5 py-3 font-semibold">Date</th>
                   <th className="px-5 py-3 font-semibold text-right">Details</th>
                 </tr>
@@ -319,9 +331,6 @@ export function AdminTransactions() {
                             {statusMeta.label}
                           </span>
                         </td>
-                        <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                          {tx.key_id || '—'}
-                        </td>
                         <td className="px-5 py-3.5 text-xs text-slate-500">
                           {tx.completed_at
                             ? `Completed: ${new Date(tx.completed_at).toLocaleString()}`
@@ -352,7 +361,7 @@ export function AdminTransactions() {
                       </tr>
                       {isExpanded && (
                         <tr key={`${tx.id}-details`} className="bg-[#F7F7FA]/80">
-                          <td colSpan={8} className="px-5 py-4 text-xs">
+                          <td colSpan={7} className="px-5 py-4 text-xs">
                             <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                               <div>
                                 <dt className="text-[#697386]">Merchant Name</dt>
